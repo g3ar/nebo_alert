@@ -22,5 +22,6 @@ To cut it again from a fresh map, read the map with pyosmium
 code (region `UA61…`, districts `UA6102…`, `UA6104…`, Crimea `UA01…`,
 Simferopol district `UA0116…`) with only their `admin_centre` members,
 then the nodes listed above, and write them with `osmium.SimpleWriter`.
-The tests check counts (203 settlements in 8 communities): if a fresh
+The tests check counts (5 towns in 8 communities; villages are
+left out by the reader): if a fresh
 map changes them, update the numbers.

@@ -31,6 +31,15 @@ def test_haversine():
     assert geo.haversine_km(*kyiv, *kyiv) == 0
 
 
+def test_arrow():
+    """A heading is drawn the way the threat flies: one from the north
+    (heading south) points down, one from the east points left."""
+    assert geo.arrow(180) == "↓"
+    assert geo.arrow(270) == "←"
+    assert geo.arrow(0) == geo.arrow(359) == "↑"
+    assert geo.arrow(44) == "↗"
+
+
 def test_search_substring_any_case(conn):
     """Part of a name in any case finds every settlement with it."""
     matches, _ = search.search(conn, "KOLAI")

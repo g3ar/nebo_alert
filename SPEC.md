@@ -167,6 +167,14 @@ tuned on real data:
   ballistic and unknown not checked). Rejections are counted per
   reason; an observation a source repeats is neither stored nor
   counted again.
+- A newer observation at the very spot (position and heading) the
+  same source gave last time is not stored either: it only moves the
+  threat's `last_seen` on. NEPTUN re-dates one spot for minutes, up to
+  hours, while it lists the threat (62 % of its rows in a night of
+  attacks); stored, each repeat made an old position look fresh, and
+  a standing threat set off again on its course from the same spot.
+  A threat still reported counts as active for matching, moved or
+  not.
 - A source id seen before continues its threat. A new one joins the
   nearest active threat that another source reports within 2 min and
   15 km, of a compatible type (`unknown` fits anything, `drone` fits
@@ -193,7 +201,8 @@ CREATE TABLE threats (
     type      TEXT NOT NULL,     -- the most specific class reported:
                                  -- jet_drone, piston_drone, drone,
                                  -- cruise, ballistic, bomb, unknown
-    last_seen INTEGER NOT NULL   -- unix time of its latest observation
+    last_seen INTEGER NOT NULL   -- unix time a source last reported
+                                 -- it, a repeated spot included
 );
 CREATE TABLE observations (
     threat_id   INTEGER NOT NULL,  -- our threat (threats.id)
@@ -236,18 +245,18 @@ to the terminal's size:
   "▲ N coming — first in 4m" (yellow; a red banner when the first is
   within 5 min, "first is here" when it is within 10 km), or just
   "▲ N coming" when none of them reaches home;
-- a table of the threats within 300 km seen in the last 5 min,
-  nearest first, as many as fit, the rest as "… N more": distance,
-  type, course, eta, speed and location, which takes the width left
-  over. A threat with no news for longer is off the screen, not out of
-  the database: sources drop it about as soon, and a row nobody
-  updates only clutters. Unless it has an eta: a Shahed going low
-  drops out of the reports, and that is when it may be closing in, so
-  it stays while its line still brings it home (at most 10 min after
-  its news, see eta). No age column: watching the screen, nobody
-  reads it; news over 3 min old is dimmed, and the eta already counts
-  the age in. With no threats there is no table, only the headline in
-  the middle;
+- a table of the threats within 300 km reported in the last 5 min
+  (a repeated spot counts), nearest first, as many as fit, the rest
+  as "… N more": distance, type, course, eta, speed and location,
+  which takes the width left over. A threat unreported for longer is
+  off the screen, not out of the database: sources drop it about as
+  soon, and a row nobody updates only clutters. So is one whose
+  latest position is older than 15 min (5 + the 10 min of the motion
+  window), even if a source still repeats it: a spot that old says
+  nothing of where it is now. No age column: watching the screen,
+  nobody reads it; a threat unreported for 3 min is dimmed, and the
+  eta already counts the age in. With no threats there is no table,
+  only the headline in the middle;
 - bottom border: the sources, each with a tick and how long ago it
   answered, its error in red, or "waiting". Counters (observations
   stored, rejected) are for debugging and stay off the screen;
@@ -261,11 +270,12 @@ to the terminal's size:
   rough to about that much); the eta, red rows and the beep count
   only that;
 - course: where the threat flies and what that means for home, in one
-  cell — "SW, to you" when it reaches home (so it always has an eta,
-  but for a type with no typical speed), "W, 70 km off" when it is
-  coming but passes that far from home, "E, passing" when it passes
-  farther, "S, passed" when by its line it has gone by its closest
-  point with no newer observation, "N, away" when it is past that
+  cell, an arrow pointing the way it flies (from the north: ↓) —
+  "↙ to you" when it reaches home (so it always has an eta,
+  but for a type with no typical speed), "← 70 km off" when it is
+  coming but passes that far from home, "→ passing" when it passes
+  farther, "↓ passed" when by its line it has gone by its closest
+  point with no newer observation, "↑ away" when it is past that
   point, "holding" when it has stood near one place for 3 min, "?"
   while unknown. Where the
   threat is now is the location's job, so there is no separate
@@ -279,8 +289,17 @@ to the terminal's size:
   already spent from it. The speed is the measured one, or with a
   heading alone the typical one of the type (drones 185 km/h, jet
   drones 500, cruise missiles 800, guided bombs 400; ballistic and
-  unknown types get no eta). No eta from an observation older than 10
-  min, nor once the threat has gone past by the line. The eta is a
+  unknown types get no eta). It is a rough figure anyway (a drone
+  dives under the radars or circles, and nobody knows where it is
+  exactly), so it has no age limit of its own: it goes with its row
+  (5 min without a report) and is recounted with every new position.
+  A repeated spot is no new position: it neither restarts the eta
+  nor, kept for 3 min, leaves a course at all ("holding"). No eta once
+  the threat has gone past by the line. A threat last placed within
+  10 km of home is "now", wherever its line would take it meanwhile: sources
+  place a threat "over" a town at its centre, and a cruise missile's
+  line left the circle in under a minute, so "now" blinked on and off
+  between observations. The eta is a
   theoretical figure from the latest data, a measure of the risk for
   home, not a forecast: it is computed from the first observation on
   and again with every new one, so it holds only while the threat
@@ -290,20 +309,22 @@ to the terminal's size:
   on it: it is read as approximate by definition;
 - colour marks whole rows only, by one rule, the first that fits: red
   when the threat reaches home within 5 min; bright when it is coming,
-  old news or not; dimmed when unseen for 3 min; plain
+  old news or not; dimmed when unreported for 3 min; plain
   otherwise. No single cell is coloured;
-- location: the nearest settlement from the gazetteer (hamlets left
-  out: their names say little) with its district and region, the
+- location: the nearest town or city from the gazetteer with its district and region, the
   region alone where there is no district, and the bare name where
-  the region is named as the city (Київ, Севастополь) — "Тарасівка, Баштанський
+  the region is named as the city (Київ, Севастополь) — "Снігурівка, Баштанський
   район, Миколаївська область" when the threat is within 3 km of it,
-  "6 km SW of Миролюбівка, Лозівський район, Харківська область"
+  "6 km SW of Близнюки, Лозівський район, Харківська область"
   otherwise. Settlements are kept in memory on a 0.2° grid, so naming
   every threat on every redraw costs next to nothing;
 - motion: a least-squares line through the threat's observations of
   the last 10 min, in km on a flat map around home; under 20 km/h it
   is the scatter of a threat placed at one settlement, so neither
-  speed nor heading, and after 3 min it is "holding". That is news,
+  speed nor heading, and after 3 min it is "holding"; so is a threat
+  a source keeps repeating on one spot for 3 min, whatever heading it
+  repeats with it (a jet drone stood "flying at home" 116 km off for
+  47 min). That is news,
   not a glitch to filter: Shaheds circle near a town before they
   strike, and channels keep posting "over X", which the sources put
   at X's centre each time. Observations spanning under 3 min have no
@@ -330,7 +351,8 @@ one wants to see the script at work, or just the picture:
   the time left and the sources, as in the screen's bottom border,
   and under it the top so far, recounted every 5 s; it gives way to
   the final table at the end;
-- then it gives each threat seen in the last 5 min to the one city
+- then it gives each threat reported in the last 5 min (the same
+  threats as the screen shows) to the one city
   nearest to its latest position, if that is within 300 km: a threat
   circling over a city counts for that city, not for every city
   within reach, so each threat counts once;
@@ -433,7 +455,11 @@ Without it there is no geocoding of names from official posts.
     dated file). Geofabrik answers a range past the end of the file
     with the whole file, so "already downloaded" is decided by
     comparing sizes, not by HTTP 416;
-  - settlements: nodes `place=city|town|village|hamlet`;
+  - settlements: nodes `place=city|town` only (a town is also a
+    former urban-type settlement). The ~28 k villages and hamlets are
+    left out: they were mostly noise — a threat placed by a village
+    nobody knows says less than the nearest town — and home is watched
+    in a town;
   - names: `name`, `old_name`, `alt_name` and their `:uk` variants
     (old names are searchable too); variants without a single Cyrillic
     letter are dropped — Latin `alt_name`s in OSM are random
@@ -458,26 +484,26 @@ Without it there is no geocoding of names from official posts.
 - Communities are included: identical names often occur within one
   district, and only the community tells them apart.
 
-What the full map gave on 2026-12-16 (for reference):
-27 regions, 136 districts, 1469 communities; 29414 settlements, of
-which 28576 linked to a community, 834 only to a district (Crimea — no
-communities mapped there), 4 only to a region (Kyiv, Sevastopol — cities
-with special status; Chornobyl, Prypiat — the exclusion zone belongs to
-no district); 493 skipped without name or code, 3 duplicate codes;
-1 kept without a code as an area centre (Сімферополь). Centres known
-for 27/27 regions, 136/136 districts, 1466/1469 communities (none for
-Довжанська сільська громада and Меджибізька селищна громада;
-Розсошанська сільська громада names a node that is not a settlement).
-Same name under the same parent: 129 groups, mostly a town and a village
-of the same name in one community, or Crimean districts.
+What the full map gave on 2026-12-16 (for reference), cities and
+towns only: 27 regions, 136 districts, 1469 communities; 1291
+settlements (47 cities, 1244 towns), of which 1228 linked to a
+community, 59 only to a district (Crimea — no communities mapped
+there), 4 only to a region (Kyiv, Sevastopol — cities with special
+status; Chornobyl, Prypiat — the exclusion zone belongs to no
+district); 17 skipped without name or code; 1 kept without a code as
+an area centre (Сімферополь). Centres known for 27/27 regions,
+136/136 districts, 844/1469 communities (the rest are centred in a
+village). No two settlements share a name under the same parent.
+With villages (29414 settlements) there were 129 such groups, mostly
+a town and a village of the same name in one community.
 
 ### Search and identical names
 
 Tree: Ukraine → region → district → community → settlement.
 
 1. Search is a substring match in any name, case-insensitive (query
-   "лиман" → Лиман, Лиманка, Сухий Лиман, Надлиманське…). It is a
-   full scan of `names`, ~33 k rows, milliseconds; no index needed.
+   "лиман" → Лиман, Лиманка, Лиманське, Лиманчук…). It is a
+   full scan of `names`, ~1.6 k rows, milliseconds; no index needed.
    Matches by the official name rank above matches by an old name; old
    names are shown with a mark.
 2. If only one settlement matches, it is returned without
@@ -485,7 +511,8 @@ Tree: Ukraine → region → district → community → settlement.
 3. Identical names are told apart by the tree, showing the **minimal**
    qualification — down to the level where the candidates first differ
    (names shortened here; the output shows them in full, as in the
-   data):
+   data; the examples are from when villages were in the gazetteer,
+   the rule is the same for towns):
    - Миколаївка (Херсонська) / Миколаївка (Кіровоградська) —
      different regions;
    - Миколаївка (Кіровогр. › Кропивницький р-н) / Миколаївка
@@ -521,7 +548,7 @@ CREATE TABLE areas (
 CREATE TABLE settlements (
     id        INTEGER PRIMARY KEY,
     name      TEXT NOT NULL,
-    type      TEXT NOT NULL,       -- city, town, village, hamlet
+    type      TEXT NOT NULL,       -- city, town
     area_id   INTEGER NOT NULL,    -- deepest known level: community,
                                    -- district or region
     lat       REAL NOT NULL,
@@ -538,10 +565,8 @@ CREATE TABLE names (
   The level follows from the depth along `parent_id`. The root (Ukraine)
   is not stored as a row. `center_id` may point outside the area: the
   centre of Київська область is Київ, a region of its own.
-- `settlements.type` — the OSM `place` value. One community can hold a
-  town and a village with the same name (Ананьїв, Козятин, Рокитне);
-  without the type they can't be told apart. Shown in English, as in
-  OSM.
+- `settlements.type` — the OSM `place` value, city or town. Shown in
+  English, as in OSM.
 - `names` — every name variant, normalized: lower case, one apostrophe
   character, hyphens as spaces, whitespace collapsed. The official name
   is here too. Search is one query.

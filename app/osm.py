@@ -4,8 +4,8 @@ An .osm.pbf file holds every object of the map: nodes (points), ways
 (lines) and relations (groups, e.g. a boundary made of many ways). We
 need only two kinds of them:
 
-- settlement nodes: tag place=city|town|village|hamlet, a name and the
-  admin code (tag katotth, the Ukrainian codifier KATOTTH);
+- settlement nodes: tag place=city|town, a name and the admin code
+  (tag katotth, the Ukrainian codifier KATOTTH);
 - admin boundary relations: boundary=administrative with the same kind
   of code, which give the names of regions, districts and communities,
   and point at their centre (member role admin_centre).
@@ -44,7 +44,11 @@ from rich import get_console
 from rich.progress import (Progress, SpinnerColumn, TextColumn,
                            TimeElapsedColumn)
 
-PLACES = {"city", "town", "village", "hamlet"}  # suburbs etc. are skipped
+# Cities and towns only (a town is also what was an urban-type
+# settlement): the ~28 k villages and hamlets were mostly noise - a
+# threat "12 km NE of" a village nobody knows says less than the
+# nearest town, and a home is watched in a town. Suburbs are skipped.
+PLACES = {"city", "town"}
 # Where a settlement's names can be: the official one first, then old
 # and alternative ones, so a post that uses a city's pre-2016 name still
 # finds the city. A tag may hold several names separated by ';'.

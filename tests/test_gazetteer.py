@@ -78,7 +78,7 @@ def test_area_centres(conn):
 OPL = """\
 n1 v1 x30.0 y50.0 Tplace=town,name=Oakton,katotth=UA0102001001
 n2 v1 x31.0 y51.0 Tplace=city,name=Capital
-n3 v1 x32.0 y52.0 Tplace=village,name=Nowhere
+n3 v1 x32.0 y52.0 Tplace=town,name=Nowhere
 r1 v1 Mn2@admin_centre Tboundary=administrative,admin_level=4,\
 katotth=UA01000000000000011,name=Alpha%20%region
 r2 v1 Mn2@admin_centre Tboundary=administrative,admin_level=6,\
@@ -122,11 +122,11 @@ def fixture_build(monkeypatch, tmp_path):
 
 
 def test_build_from_sample(build, tmp_path, capsys):
-    """The whole init on a real piece of map: every settlement of the
-    district lands in its community; the region's centre (in a district
-    without communities here) and Simferopol (no admin code) are kept
-    as centres; the map is deleted afterwards, an older partial one
-    right away."""
+    """The whole init on a real piece of map: every town of the district
+    lands in its community, its villages are left out; the region's
+    centre (in a district without communities here) and Simferopol (no
+    admin code) are kept as centres; the map is deleted afterwards, an
+    older partial one right away."""
     (tmp_path / "ukraine-261201.osm.pbf").write_bytes(b"partial")
     conn = build()
     # Regions have no parent, districts a region, communities a district.
@@ -138,18 +138,20 @@ def test_build_from_sample(build, tmp_path, capsys):
         {"region": 2, "district": 3, "community": 8}
     where = Counter(level[a] for a, in conn.execute(
         "SELECT area_id FROM settlements"))
-    assert where == {"community": 203, "district": 2}  # 2: the centres
-    # Every area has its centre; each region's centre is the centre of
-    # one of its districts too (the region's centre and Simferopol).
+    assert where == {"community": 5, "district": 2}  # 2: the centres
+    # Every region and district has its centre (a community whose
+    # centre is a village has none); each region's centre is the centre
+    # of one of its districts too (the region's centre and Simferopol).
     centre = dict(conn.execute("SELECT id, center_id FROM areas"))
-    assert None not in centre.values()
+    assert Counter(level[a] for a, c in centre.items() if c is None) \
+        == {"community": 3}
     for region in (a for a, lv in level.items() if lv == "region"):
         assert centre[region] in {
             c for a, c in centre.items() if level[a] == "district"
             and conn.execute("SELECT parent_id FROM areas WHERE id = ?",
                              (a,)).fetchone()[0] == region}
     out = capsys.readouterr().out
-    assert "settlements: 205" in out
+    assert "settlements: 7" in out
     assert "kept without admin code, as area centres: 1" in out
     assert os.listdir(tmp_path) == ["nebo_alert.db"]
 

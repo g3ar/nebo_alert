@@ -46,6 +46,26 @@ def test_tracker_skips_repeats(conn):
     assert conn.execute("SELECT COUNT(*) FROM observations").fetchone() == (1,)
 
 
+def test_tracker_repeated_spot(conn):
+    """A source re-dating the spot it gave last time: no observation is
+    stored, the threat's last_seen moves on, and another source still
+    joins it long after its spot was first given."""
+    tr = make_tracker(conn)
+    for i in range(6):  # the same spot, re-dated every minute
+        tr.add("neptun", [drone("n1", T0 + 60 * i, 50.0, 30.0)],
+               T0 + 60 * i)
+    tr.add("mapa", [drone("m1", T0 + 330, 50.01, 30.0)], T0 + 330)
+    assert conn.execute(
+        "SELECT source, observed_at FROM observations").fetchall() == \
+        [("neptun", T0), ("mapa", T0 + 330)]
+    assert conn.execute("SELECT id, last_seen FROM threats").fetchall() == \
+        [(1, T0 + 330)]
+    # Moved: stored again.
+    tr.add("neptun", [drone("n1", T0 + 360, 50.02, 30.0)], T0 + 360)
+    assert conn.execute("SELECT COUNT(*) FROM observations").fetchone() \
+        == (3,)
+
+
 def source_ids(conn):
     """{source id: (our threat id, its type)} of all stored observations."""
     return {sid: (tid, t) for sid, tid, t in conn.execute(

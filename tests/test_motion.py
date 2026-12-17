@@ -78,21 +78,26 @@ def test_reach():
 
 def test_arrival():
     """A drone 50 km north flying S, heading only: typical speed; the
-    time left shrinks with the age of the news and ends when it's past
-    or too old to guess."""
+    time left shrinks with the age of the news (however old: the row's
+    life bounds it) and ends when it's past."""
     m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "drone")
     assert m.speed is None and m.course == "to you"
     assert m.enter == pytest.approx(40 / 185 * 3600, rel=0.01)  # ~13 min
     assert m.closest == pytest.approx(50 / 185 * 3600, rel=0.01)
     assert motion.arrival(m, 60) == pytest.approx(m.enter - 60)
-    assert motion.arrival(m, motion.GUESS_S + 1) is None
+    assert motion.arrival(m, 600) == pytest.approx(m.enter - 600)  # old
     m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "unknown")
     assert m.course == "to you" and m.enter is None  # no speed to guess
-    near = motion.Motion(0, 5, 185, 180, "to you", 0, 300, 100)
+    # A cruise missile 12 km north flying S: in the circle in 9 s, out
+    # of it 99 s after its observation.
+    near = motion.Motion(0, 12, 800, 180, "to you", 9, 99, 54)
     assert motion.arrival(near, 60) == 0           # there already
-    assert motion.arrival(near, 300) is None       # gone past by now
-    assert motion.course_now(near, 99) == "to you"
-    assert motion.course_now(near, 100) == "passed"  # by the closest
+    assert motion.arrival(near, 100) is None       # gone past by now
+    assert motion.course_now(near, 53) == "to you"
+    assert motion.course_now(near, 54) == "passed"  # by the closest
+    # Seen 5 km off: there, whatever its line.
+    over = motion.Motion(0, 5, 800, 180, "away", None, None)
+    assert motion.arrival(over, 60) == motion.arrival(over, 300) == 0
     assert motion.course_now(m, 10 ** 6) == "to you"  # no speed: no time
 
 

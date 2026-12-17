@@ -37,7 +37,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from app import db, geo, search, view
+from app import geo, search, view
 
 COLLECT_S = 5 * 60  # collect this long before ranking
 TOP = 10            # rows in the table
@@ -59,14 +59,17 @@ def cities(conn):
 
 
 def hottest(conn, now, top=TOP):
-    """The top cities by the threats seen in the last view.HIDE_S
-    that are nearer to them than to any other city (and within
-    view.RADIUS_KM, so a threat far out at sea counts for none); ties:
-    the threats nearer on average first. Cities with none are left
-    out."""
+    """The top cities by the threats reported in the last view.HIDE_S
+    (the same as the watch screen shows) that are nearer to them than
+    to any other city (and within view.RADIUS_KM, so a threat far out
+    at sea counts for none); ties: the threats nearer on average
+    first. Cities with none are left out."""
     towns = cities(conn)
     count, km = Counter(), Counter()
-    for rows in db.threat_observations(conn, now - view.HIDE_S).values():
+    types, observations = view.recent(conn, now)
+    for tid, rows in observations.items():
+        if tid not in types:
+            continue
         lat, lon = rows[-1][1:3]  # where it was last seen
         city, d = min(((c, geo.haversine_km(lat, lon, c.lat, c.lon))
                        for c in towns), key=lambda x: x[1],

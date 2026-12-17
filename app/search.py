@@ -62,9 +62,9 @@ def search(db, query, filters=()):
     """Settlements whose name contains query.
 
     Each filter must occur in the name of some area above the
-    settlement (region, district or community), so a common village
+    settlement (region, district or community), so a common town
     name plus the first letters of a region and a district leaves only
-    the villages of that district (examples in SPEC.md, "CLI").
+    the towns of that district (examples in SPEC.md, "CLI").
 
     Returns (matches, areas): a list of Match and the area table from
     load_areas(), which the caller needs to draw the tree.
@@ -98,11 +98,7 @@ def search(db, query, filters=()):
 
 
 class Nearest:
-    """The settlement nearest to a point, from an in-memory grid.
-
-    Hamlets are left out: a threat "near" a hamlet nobody has heard of
-    says little, the nearest village or town says where it is.
-    """
+    """The settlement nearest to a point, from an in-memory grid."""
     CELL_DEG = 0.2   # grid cell: ~22 km north-south, ~14 km east-west
     MAX_RING = 10    # look up to ~2 degrees away (launch areas abroad)
 
@@ -111,7 +107,7 @@ class Nearest:
         self.grid = {}
         for row in db.execute(
                 "SELECT id, name, type, lat, lon, area_id "
-                "FROM settlements WHERE type != 'hamlet'"):
+                "FROM settlements"):
             m = Match(*row, None)
             self.grid.setdefault(self.cell(m.lat, m.lon), []).append(m)
 
@@ -146,9 +142,9 @@ class Nearest:
                     for m in found), key=lambda x: x[1])
 
     def label(self, match, region=True):
-        """The settlement with where it is: "Тарасівка, Баштанський
+        """The settlement with where it is: "Снігурівка, Баштанський
         район, Миколаївська область"; with region False, the district
-        alone ("Тарасівка, Баштанський район"). Without a district the
+        alone ("Снігурівка, Баштанський район"). Without a district the
         region stands in for it; an area named as the settlement
         itself is not repeated, so Kyiv and Sevastopol are their bare
         names."""

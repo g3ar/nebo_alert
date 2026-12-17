@@ -36,6 +36,9 @@ def haversine_km(lat1, lon1, lat2, lon2):
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(a))
 
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+# The same eight directions as arrows pointing the way a threat flies:
+# one flying from the north (heading S) is drawn as a down arrow.
+ARROWS = "\u2191\u2197\u2192\u2198\u2193\u2199\u2190\u2196"
 
 
 def to_km(lat0, lon0, lat, lon):
@@ -64,3 +67,9 @@ def angle(a, b):
 def compass(deg):
     """The 8-point compass name of a direction in degrees."""
     return COMPASS[round(deg / 45) % 8]
+
+
+def arrow(deg):
+    """The arrow of a heading in degrees, one of eight: \u2191 for north,
+    \u2192 for east and so on."""
+    return ARROWS[round(deg / 45) % 8]

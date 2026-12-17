@@ -44,7 +44,7 @@ CREATE TABLE areas (
 CREATE TABLE settlements (
     id        INTEGER PRIMARY KEY,
     name      TEXT NOT NULL,
-    type      TEXT NOT NULL,    -- city, town, village, hamlet
+    type      TEXT NOT NULL,    -- city, town
     area_id   INTEGER NOT NULL, -- deepest known level: community,
                                 -- district or region
     lat       REAL NOT NULL,
@@ -59,7 +59,8 @@ CREATE TABLE threats (
     type      TEXT NOT NULL,     -- the most specific class reported:
                                  -- jet_drone, piston_drone, drone,
                                  -- cruise, ballistic, bomb, unknown
-    last_seen INTEGER NOT NULL   -- unix time of its latest observation
+    last_seen INTEGER NOT NULL   -- unix time a source last reported
+                                 -- it, a repeated spot included
 );
 CREATE TABLE observations (
     threat_id   INTEGER NOT NULL,  -- our threat (threats.id)

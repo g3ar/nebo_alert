@@ -74,8 +74,15 @@ def refine(old, new):
 class Threat:
     """What the tracker keeps in memory about one of our threats."""
     type: str
-    last: tuple                # (observed_at, lat, lon, heading)
-    seen: dict = field(default_factory=dict)  # source -> its latest time
+    last: tuple                # (observed_at, lat, lon, heading) of
+                               # its latest stored observation
+    seen: dict = field(default_factory=dict)  # source -> its latest time,
+                                              # repeats included
+
+    @property
+    def latest(self):
+        """When a source last reported it, repeats included."""
+        return max(self.seen.values(), default=self.last[0])
 
 
 class Tracker:
@@ -86,17 +93,19 @@ class Tracker:
         so a restart keeps attaching observations to the same threats."""
         self.conn = conn
         self.threats = {}  # our id -> Threat
-        # (source, source id) -> (our id, the latest time it sent); our
-        # id is None while all its observations were rejected.
+        # (source, source id) -> (our id, the latest time it sent, the
+        # spot (lat, lon, heading) of its latest stored observation);
+        # our id and spot are None while all its observations were
+        # rejected.
         self.links = {}
         types = db.recent_threats(conn, now - MAX_AGE_S)
         for tid, rows in db.threat_observations(conn, now - MAX_AGE_S).items():
             if tid not in types:
                 continue
             t = Threat(types[tid][0], rows[-1][:4])
-            for when, _, _, _, source, sid in rows:
+            for when, lat, lon, heading, source, sid in rows:
                 t.seen[source] = when
-                self.links[(source, sid)] = (tid, when)
+                self.links[(source, sid)] = (tid, when, (lat, lon, heading))
             self.threats[tid] = t
 
     def sane(self, p, received_at):
@@ -130,8 +139,10 @@ class Tracker:
         """
         best, best_km = None, MATCH_KM
         for tid, t in self.threats.items():
-            when, lat, lon, heading = t.last
-            if abs(p.observed_at - when) > MATCH_S \
+            _, lat, lon, heading = t.last
+            # Still reported counts, moved or not: a source repeating
+            # one spot still says the threat is there.
+            if abs(p.observed_at - t.latest) > MATCH_S \
                     or p.observed_at - t.seen.get(source, 0) <= MATCH_S \
                     or not compatible(t.type, p.type):
                 continue
@@ -150,13 +161,26 @@ class Tracker:
         {reason: count} of those dropped. Observations a source already sent
         (no newer than its latest for that id) are skipped silently:
         sources repeat their whole picture on every poll.
+
+        A newer observation at the very spot the source gave last time
+        is no news of motion either: NEPTUN keeps re-dating one spot for
+        minutes, up to hours, while it still lists the threat. Stored,
+        it would make an old position look fresh (and a standing threat
+        look as if it had just set off again on its course). It only
+        says the threat is still reported: its last_seen moves on, no
+        observation is stored.
         """
         new, rejected = 0, {}
         for p in sorted(observations, key=lambda p: p.observed_at):
-            tid, latest = self.links.get((source, p.threat), (None, 0))
+            key = (source, p.threat)
+            tid, latest, spot = self.links.get(key, (None, 0, None))
             if p.observed_at <= latest:
                 continue
             why = self.sane(p, received_at)
+            if why is None and tid is not None \
+                    and spot == (p.lat, p.lon, p.heading):
+                self.still(tid, key, p.observed_at)
+                continue
             if why is None and tid is not None \
                     and self.jump(self.threats[tid], p):
                 why = "impossible jump"
@@ -164,7 +188,7 @@ class Tracker:
                 rejected[why] = rejected.get(why, 0) + 1
                 # Remember it as sent, so the next poll repeating it
                 # neither counts it again nor gets it in.
-                self.links[(source, p.threat)] = (tid, p.observed_at)
+                self.links[key] = (tid, p.observed_at, spot)
                 continue
             if tid is None:
                 tid = self.match(source, p)
@@ -176,20 +200,28 @@ class Tracker:
             if p.observed_at >= t.last[0]:
                 t.last = (p.observed_at, p.lat, p.lon, p.heading)
             t.seen[source] = p.observed_at
-            self.links[(source, p.threat)] = (tid, p.observed_at)
+            self.links[key] = (tid, p.observed_at, (p.lat, p.lon, p.heading))
             db.add_observation(self.conn, tid, source, p, received_at)
-            db.update_threat(self.conn, tid, t.type, t.last[0])
+            db.update_threat(self.conn, tid, t.type, t.latest)
             new += 1
         self.forget(received_at)
         self.conn.commit()
         return new, rejected
+
+    def still(self, tid, key, when):
+        """A source (key: source, its id) reported threat tid again at
+        when, on the spot it gave last time: still there, not moved."""
+        t = self.threats[tid]
+        t.seen[key[0]] = when
+        self.links[key] = (tid, when, self.links[key][2])
+        db.update_threat(self.conn, tid, t.type, t.latest)
 
     def forget(self, now):
         """Drop from memory what can no longer match, and from the
         database what is older than a day (db.prune)."""
         old = now - MAX_AGE_S
         self.threats = {i: t for i, t in self.threats.items()
-                        if t.last[0] >= old}
+                        if t.latest >= old}
         self.links = {k: v for k, v in self.links.items()
                       if v[1] >= old}
         db.prune(self.conn, now)

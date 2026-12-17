@@ -27,7 +27,7 @@ def seen(tid, eta, age=60, way=None):
     course way is "to you" if it reaches home, "passing" otherwise."""
     way = way or ("to you" if eta is not None else "passing")
     m = motion.Motion(0, 50, 185, 180, way, None, None)
-    return view.Seen(tid, m, "drone", age, 50.0, 30.0, eta)
+    return view.Seen(tid, m, "drone", age, age, 50.0, 30.0, eta)
 
 
 def test_row_style():
@@ -46,10 +46,10 @@ def test_course_and_speed_cells():
     """A threat passing near says how near; with a heading alone the
     speed is the typical one, and with no heading there is none."""
     m = motion.Motion(0, 150, None, 220, "near", None, None, 3000)
-    t = view.Seen(1, m, "drone", 60, 50.0, 30.0, None)
-    assert view.course(t) == "SW, 96 km off"
+    t = view.Seen(1, m, "drone", 60, 60, 50.0, 30.0, None)
+    assert view.course(t) == "\u2199 96 km off"
     assert view.speed(t) == "\u2248185 km/h"
-    assert view.course(t._replace(age=3000)) == "SW, passed"
+    assert view.course(t._replace(age=3000)) == "\u2199 passed"
     still = t._replace(motion=m.__class__(0, 150, None, None, None,
                                           None, None))
     assert view.course(still) == "?" and view.speed(still) == "-"
@@ -164,7 +164,7 @@ def test_screen_empty_and_course(conn):
     make_tracker(conn).add("s", [drone("a", T0, 50.0, 32.0, heading=350)],
                            T0)
     text = text_of(screen.draw(status, T0, (100, 20), screen.threats(T0)))
-    assert "N, passing" in text
+    assert "\u2191 passing" in text
     assert "\u2248185 km/h" in text  # heading alone: the typical speed
 
 
@@ -183,15 +183,24 @@ def test_screen_hides_old_news(conn):
     assert found[0].motion.speed == pytest.approx(180, rel=0.05)
 
 
-def test_screen_keeps_what_is_coming(conn):
-    """No news for longer than HIDE_S, but its line still brings it
-    home: it stays on the screen. One standing on a spot holds."""
+def test_screen_repeated_spot(conn):
+    """A source repeating one spot for HOLD_S: holding, whatever heading
+    it repeats, and "now" while it does so within REACH_KM of home. One
+    unreported for HIDE_S is gone, even if its line brings it home."""
     home = search.search(conn, "mykolaivka", ["oak"])[0][0]
     screen = view.Screen(conn, home)
     tr = make_tracker(conn)
     # 100 km east of home, flying west at 185 km/h: home in ~29 min.
     tr.add("s", [drone("a", T0, 50.0, 31.4, heading=270)], T0)
-    tr.add("s", [drone("b", T0 + 60 * i, 50.3, 30.0) for i in range(5)],
-           T0 + 240)
+    for i in range(5):  # one poll a minute, the same spots each time
+        tr.add("s", [drone("b", T0 + 60 * i, 50.3, 30.0, heading=180),
+                     drone("c", T0 + 60 * i, 50.0, 30.05, heading=270)],
+               T0 + 60 * i)
     found = screen.threats(T0 + view.HIDE_S + 60)
-    assert [view.course(t) for t in found] == ["holding", "W, to you"]
+    assert [(view.course(t), t.eta) for t in found] == \
+        [("holding", 0), ("holding", None)]
+    assert found[0].age == view.HIDE_S + 60 and found[0].heard == 120
+    assert view.row_style(found[0]) == "bold red"
+    # The spots are stored once each: repeats are no observations.
+    assert conn.execute("SELECT count(*) FROM observations").fetchone() \
+        == (3,)

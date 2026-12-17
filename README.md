@@ -18,20 +18,15 @@ not have been reported.
 
 ## What works now
 
-A local gazetteer built from OpenStreetMap: every settlement of Ukraine
-with its region, district and community, searchable by any part of its
-current or old name.
+A local gazetteer built from OpenStreetMap: every city and town of
+Ukraine with its region, district and community, searchable by any
+part of its current or old name.
 
 ```
 $ pipenv run nebo_alert locate красний лиман
 Ukraine
-├── Донецька область
-│   ├── Краматорський район › Лиманська міська громада
-│   │   └── Лиман town (alias: красний лиман)  48.98013 37.81680
-│   └── Покровський район › Мирноградська міська громада
-│       └── Красний Лиман village  48.34062 37.23578
-└── Луганська область › Алчевський район › Зимогір'ївська міська громада
-    └── Красний Лиман village  48.72661 38.96762
+└── Донецька область › Краматорський район › Лиманська міська громада
+    └── Лиман town (alias: красний лиман)  48.98013 37.81680
 ```
 
 ## Requirements

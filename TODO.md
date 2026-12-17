@@ -37,3 +37,11 @@ and remove it from here.
       the calculations (targets hit before say where the next threats
       are likely aimed, so the risk for home), for analysing attacks
       later, and as a record for a tribunal.
+- [ ] Sources disagree on where one threat is: mapa.ua and NEPTUN put
+      the same drone ~10 km apart at the same moment, and a line
+      through both sources' points jumps, so the course flips between
+      "to you" and "46 km off". Maybe measure the motion from one
+      source (mapa.ua: it always gives a heading and its points move).
+      Collect more data first.
+- [ ] Group the units of one mapa.ua group (ids `<group>_u0`, `_u1`:
+      two cruise missiles flying together) into one row, "cruise ×2"?

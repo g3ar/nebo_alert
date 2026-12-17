@@ -9,10 +9,10 @@ bottom border, a tick each while they are fine. Counters for debugging
 
 Colour goes to whole rows only, by one rule (row_style): red for a
 threat that reaches home within RED_S, bright for one that reaches it
-later, dimmed for one unseen for STALE_S, the rest plain; the headline
-takes the colour of the most urgent row. A threat with no news is
-gone after HIDE_S, unless it is still on its way to home. Bell decides
-when the terminal beeps.
+later, dimmed for one unreported for STALE_S, the rest plain;
+the headline takes the colour of the most urgent row. A threat no
+source has reported for HIDE_S is gone. Bell decides when the
+terminal beeps.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -42,13 +42,12 @@ from rich.text import Text
 from app import db, geo, motion, search
 
 RADIUS_KM = 300
-STALE_S = 3 * 60
-# A threat with no news for this long is off the screen (it stays in the
-# database): sources drop a threat about as soon (NEPTUN after ~5 min
-# without a report), and a row nobody updates only clutters. Not one
-# with an eta, though: a Shahed going low drops out of the reports,
-# and that is when it may be closing in; it stays while its line says
-# it is coming (motion.arrival: at most GUESS_S after its news).
+STALE_S = 3 * 60  # unreported this long: old news, a dimmed row
+# A threat no source has reported for this long is off the screen (it
+# stays in the database): sources drop a threat about as soon (NEPTUN
+# after ~5 min without a report), and a row nobody updates only
+# clutters. A source still listing it on the same spot keeps it there
+# (and holding, motion.HOLD_S).
 HIDE_S = 5 * 60
 RED_S = 5 * 60   # reaching home sooner than this: a red row
 # Reaching home sooner than this: beep, once a threat. The same as
@@ -67,7 +66,10 @@ class Seen(NamedTuple):
     tid: int
     motion: motion.Motion
     type: str
-    age: float              # s since its latest observation
+    age: float              # s since its latest observation (its
+                            # position)
+    heard: float            # s since a source last reported it, its
+                            # latest spot repeated included
     lat: float              # its latest position
     lon: float
     eta: Optional[float]    # s until it reaches home; None if it won't
@@ -140,7 +142,7 @@ def footer(status, now):
 def location(nearest, lat, lon):
     """Where a threat is, by the nearest settlement: "Широке" when it
     is right there, "12 km NE of Широке" otherwise, with its district
-    and region after it, so an unknown village still says where."""
+    and region after it, so a little-known town still says where."""
     found = nearest.find(lat, lon)
     if found is None:
         return "-"
@@ -153,9 +155,10 @@ def location(nearest, lat, lon):
 
 
 def course(t):
-    """Where a Seen threat flies and what that means for home: "SW, to
-    you" (it will be overhead), "W, 70 km off" (it will pass that
-    close), "E, passing", "N, away", "S, passed"; "holding" when it
+    """Where a Seen threat flies and what that means for home, the
+    arrow pointing the way it flies: "\u2199 to you" (it will be
+    overhead), "\u2190 70 km off" (it will pass that close),
+    "\u2192 passing", "\u2191 away", "\u2193 passed"; "holding" when it
     has stood near one place for minutes; "?" while the heading is
     unknown. Where the threat is now, the location column says."""
     m = t.motion
@@ -166,19 +169,19 @@ def course(t):
     way = motion.course_now(m, t.age)
     if way == "near":
         way = f"{m.miss:.0f} km off"
-    return f"{geo.compass(m.heading)}, {way}"
+    return f"{geo.arrow(m.heading)} {way}"
 
 
 def row_style(t):
     """The one style of a Seen threat's row, the first that fits: red
     when it reaches home within RED_S, bright when it is coming (old
-    news or not: either it is still coming), dimmed when its news is
-    old, plain otherwise."""
+    news or not: either it is still coming), dimmed when no source has
+    reported it for STALE_S, plain otherwise."""
     if t.eta is not None and t.eta <= RED_S:
         return "bold red"
     if coming(t):
         return "bold"
-    if t.age > STALE_S:
+    if t.heard > STALE_S:
         return "dim"
     return None
 
@@ -237,29 +240,29 @@ class Bell:  # pylint: disable=too-few-public-methods
 def recent(conn, now):
     """What select() reads from the database for now: (types {id:
     (type, last_seen)}, observations {id: rows})."""
-    keep = max(HIDE_S, motion.GUESS_S)
     # The motion needs the observations of its whole window, which
-    # reaches further back.
-    since = now - keep - motion.WINDOW_S
-    return (db.recent_threats(conn, now - keep),
-            db.threat_observations(conn, since))
+    # reaches further back. A threat whose position is older than that
+    # is off the screen even if a source still repeats it: a spot that
+    # old says nothing of where it is now.
+    return (db.recent_threats(conn, now - HIDE_S),
+            db.threat_observations(conn, now - HIDE_S - motion.WINDOW_S))
 
 
 def select(home, types, observations, now):
     """The Seen threats within RADIUS_KM of home (a search.Match),
-    nearest first: those seen in the last HIDE_S, and older ones still
-    coming home; types and observations as recent() gives them."""
+    nearest first: those reported in the last HIDE_S; types and
+    observations as recent() gives them."""
     out = []
     for tid, rows in observations.items():
         if tid not in types:
             continue
-        type_ = types[tid][0]
-        m = motion.motion(home.lat, home.lon, rows, type_)
-        age = now - rows[-1][0]
-        eta_s = motion.arrival(m, age)
-        if m.distance <= RADIUS_KM and (age <= HIDE_S or eta_s is not None):
-            out.append(Seen(tid, m, type_, age, rows[-1][1], rows[-1][2],
-                            eta_s))
+        type_, last_seen = types[tid]
+        m = motion.motion(home.lat, home.lon, rows, type_,
+                          last_seen - rows[-1][0])
+        age, heard = now - rows[-1][0], now - last_seen
+        if m.distance <= RADIUS_KM:
+            out.append(Seen(tid, m, type_, age, heard, rows[-1][1],
+                            rows[-1][2], motion.arrival(m, age)))
     return sorted(out, key=lambda t: t.motion.distance)
 
 

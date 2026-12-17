@@ -54,7 +54,8 @@ MIN_SPAN_S = 3 * 60
 STILL_KMH = 20
 # Standing like that for this long is "holding": Shaheds circle near a
 # town before they strike, and channels keep posting "over X", which the
-# sources put at X's centre each time. Shorter, it is just unknown.
+# sources put at X's centre each time. Shorter, it is just unknown. A
+# source repeating the very same spot for this long holds it too.
 HOLD_S = 3 * 60
 REACH_KM = 10  # the line passing this close to home reaches it
 # The line passing this close to home: the threat is coming this way.
@@ -78,9 +79,6 @@ MAX_KMH = {"jet_drone": 600, "piston_drone": 250, "drone": 600,
 # type. Types not listed (ballistic, unknown) get no arrival time.
 TYPICAL_KMH = {"drone": 185, "piston_drone": 185, "jet_drone": 500,
                "cruise": 800, "bomb": 400}
-# A straight line says little after this long without news: no arrival
-# time from a latest observation older than this.
-GUESS_S = 10 * 60
 
 
 @dataclass
@@ -188,18 +186,25 @@ def measure(home_lat, home_lon, recent, type_=None):
     return speed, geo.bearing(ve, vn), False
 
 
-def motion(home_lat, home_lon, rows, type_=None):
+def motion(home_lat, home_lon, rows, type_=None, still=0):
     """The Motion of a threat from its observations.
 
     rows: [(observed_at, lat, lon, heading, ...)] in time order, as
     db.threat_observations gives them; type_ picks the typical speed when
-    there is a heading but nothing to measure the speed from.
+    there is a heading but nothing to measure the speed from; still: s
+    a source has kept reporting it on its latest spot since then
+    (threats.last_seen minus the latest observation). Kept there for
+    HOLD_S, it is "holding", whatever heading the source repeats with
+    it: a jet drone stood "flying at home" 116 km off for 47 min.
     """
     last = rows[-1]
     east, north = geo.to_km(home_lat, home_lon, last[1], last[2])
-    speed, heading, holding = measure(
-        home_lat, home_lon, [r for r in rows if r[0] >= last[0] - WINDOW_S],
-        type_)
+    if still >= HOLD_S:
+        speed, heading, holding = None, None, True
+    else:
+        speed, heading, holding = measure(
+            home_lat, home_lon,
+            [r for r in rows if r[0] >= last[0] - WINDOW_S], type_)
     way = "holding" if holding else course(east, north, heading)
     return Motion(east, north, speed, heading, way,
                   *times(east, north, heading, way,
@@ -234,8 +239,21 @@ def course_now(m, age):
 def arrival(m, age):
     """Seconds left now until Motion m, whose latest observation is age s
     old, comes within REACH_KM of home: 0 if it is there already; None
-    if it doesn't come, has gone past by now, or the news is too old
-    to guess from."""
-    if m.enter is None or age > GUESS_S or age >= m.leave:
+    if it doesn't come or has gone past by now.
+
+    No limit on how old the news may be: the eta is a rough figure
+    anyway (a drone dives under the radars or circles, and nobody
+    knows where it is exactly), so it lives as long as the threat's
+    row (view.HIDE_S without a report) and is recounted with every
+    new position.
+
+    Latest seen within REACH_KM, it is there ("now") wherever its line
+    would take it meanwhile: sources place a threat "over" a town at
+    its centre, and a cruise missile's line leaves the circle in under
+    a minute, which made "now" blink on and off between
+    observations."""
+    if m.distance <= REACH_KM:
+        return 0
+    if m.enter is None or age >= m.leave:
         return None
     return max(m.enter - age, 0)
