@@ -149,6 +149,6 @@ def test_cli_heatmap(run, monkeypatch):
     assert stop.is_set()
     monkeypatch.setattr(cli.heat, "hottest", lambda conn, now, top: [
         cli.heat.Hot(search.Match(1, "Lyman", "city", 49.0, 37.0, 4,
-                                  None), 2, 5, 300)])
+                                  None), 2, 12.5)])
     result = run("heatmap", "--top", "3")
     assert result.exit_code == 0 and "Lyman" in result.output

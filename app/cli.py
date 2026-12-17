@@ -193,8 +193,8 @@ def heatmap(
     """The cities with the most threats around them now.
 
     Polls the threat sources for a few minutes (storing them, as watch
-    does), then ranks the cities by threats coming their way, then by
-    threats around them, as watch would show them for each.
+    does), then gives each threat to the city nearest to it and ranks
+    the cities by how many they got.
     """
     conn = open_db()
     stop, statuses = watching.start(db.DB_PATH)

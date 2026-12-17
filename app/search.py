@@ -145,8 +145,16 @@ class Nearest:
         return min(((m, geo.haversine_km(lat, lon, m.lat, m.lon))
                     for m in found), key=lambda x: x[1])
 
-    def district(self, match):
-        """The name of the settlement's district, or of its region if
-        it has no district (Kyiv, Sevastopol)."""
-        chain = path(self.areas, match.area_id)
-        return self.areas[chain[min(1, len(chain) - 1)]][0]
+    def label(self, match, region=True):
+        """The settlement with where it is: "Тарасівка, Баштанський
+        район, Миколаївська область"; with region False, the district
+        alone ("Тарасівка, Баштанський район"). Without a district the
+        region stands in for it; an area named as the settlement
+        itself is not repeated, so Kyiv and Sevastopol are their bare
+        names."""
+        chain = path(self.areas, match.area_id)[:2]
+        names = [self.areas[a][0] for a in reversed(chain)]
+        if not region:
+            names = names[:1]
+        return ", ".join([match.name] +
+                         [n for n in names if n != match.name])

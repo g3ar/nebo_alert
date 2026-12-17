@@ -13,7 +13,7 @@ plan; this test goes where the threats are:
 4. it checks what must hold on any data: the sources answer in the
    format we read, the stored data is consistent, speeds are
    plausible, the eta runs down with the clock, the bell keeps its
-   rules, every threat on the screen has a position.
+   rules, every threat on the screen has a location.
 
 If nothing flies anywhere, it is skipped: there is nothing to check.
 
@@ -38,7 +38,7 @@ import time
 
 import pytest
 
-from app import db, heat, search, tracker, view, watch
+from app import db, heat, motion, search, view, watch
 from tests.common import text_of
 
 pytestmark = pytest.mark.live
@@ -124,8 +124,8 @@ def test_live(live_db, monkeypatch):
             pytest.skip("quiet: no threats around any city")
         home = hot[0].city
         nearest = search.Nearest(conn)
-        say(f"home: {home.name}, {nearest.district(home)}: "
-            f"{hot[0].coming} threats coming, {hot[0].around} around")
+        say(f"home: {nearest.label(home)}: "
+            f"{hot[0].threats} threats nearest to it")
         frames, beeps, text = watch_home(conn, home, statuses,
                                            monkeypatch)
     finally:
@@ -173,14 +173,14 @@ def check_frames(frames, nearest):
     last = {}  # threat id -> (now, Seen) of the frame before
     for now, found in frames:
         for t in found:
-            if t.motion.speed is not None and t.type in tracker.MAX_KMH:
-                assert t.motion.speed <= tracker.MAX_KMH[t.type], \
+            if t.motion.speed is not None and t.type in motion.MAX_KMH:
+                assert t.motion.speed <= motion.MAX_KMH[t.type], \
                     f"{t.type} at {t.motion.speed:.0f} km/h"
             if t.tid in last:
                 check_eta(*last[t.tid], now, t)
             last[t.tid] = (now, t)
     for t in frames[-1][1]:
-        assert view.position(nearest, t.lat, t.lon) != "-"
+        assert view.location(nearest, t.lat, t.lon) != "-"
 
 
 def check_eta(then, before, now, t):

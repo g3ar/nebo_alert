@@ -37,9 +37,22 @@ def test_row_style():
     assert view.row_style(seen(1, 600, age=view.STALE_S + 1)) == "bold"
     assert view.row_style(seen(1, None)) is None
     assert view.row_style(seen(1, None, age=view.STALE_S + 1)) == "dim"
-    # Coming this way, but it won't be overhead: bright all the same.
+    # Passing near, not overhead: bright all the same.
     assert view.row_style(seen(1, None, age=view.STALE_S + 1,
-                               way="to you")) == "bold"
+                               way="near")) == "bold"
+
+
+def test_course_and_speed_cells():
+    """A threat passing near says how near; with a heading alone the
+    speed is the typical one, and with no heading there is none."""
+    m = motion.Motion(0, 150, None, 220, "near", None, None, 3000)
+    t = view.Seen(1, m, "drone", 60, 50.0, 30.0, None)
+    assert view.course(t) == "SW, 96 km off"
+    assert view.speed(t) == "\u2248185 km/h"
+    assert view.course(t._replace(age=3000)) == "SW, passed"
+    still = t._replace(motion=m.__class__(0, 150, None, None, None,
+                                          None, None))
+    assert view.course(still) == "?" and view.speed(still) == "-"
 
 
 def test_bell():
@@ -59,13 +72,18 @@ def test_nearest(conn):
     """The nearest settlement and its district (or region)."""
     nearest = search.Nearest(conn)
     m, km = nearest.find(50.02, 30.0)
-    assert (m.name, nearest.district(m)) == ("Mykolaivka", "North district")
+    assert nearest.label(m) == "Mykolaivka, North district, Alpha region"
+    assert nearest.label(m, region=False) == "Mykolaivka, North district"
     assert km == pytest.approx(2.2, abs=0.1)
     m, _ = nearest.find(48.0, 35.3)
-    assert nearest.district(m) == "Beta region"
+    assert nearest.label(m) == "Mykolaivka, Beta region"  # no district
+    assert nearest.label(m, region=False) == "Mykolaivka, Beta region"
     assert nearest.find(44.0, 25.0) is None  # nothing within 2 degrees
-    text = view.position(nearest, 48.0, 35.3)
+    text = view.location(nearest, 48.0, 35.3)
     assert text == "22 km E of Mykolaivka, Beta region"
+    # A region named as its city (Kyiv): the bare name.
+    nearest.areas[m.area_id] = ("Mykolaivka", None)
+    assert nearest.label(m) == "Mykolaivka"
 
 
 def test_screen(conn):
@@ -88,7 +106,7 @@ def test_screen(conn):
     assert text.index("14 km") < text.index("36 km")
     assert "72 km" not in text and "1 more within 300 km" in text
     # The nearest is the Mykolaivka of Elm community, NW of the threat.
-    assert "13 km SE of Mykolaivka, North district" in text
+    assert "13 km SE of Mykolaivka, North district, Alpha region" in text
 
 
 def test_ago_and_eta():
@@ -121,16 +139,16 @@ def test_headline():
     assert "red" not in str(line.style)
     assert "red" in str(view.headline([seen(1, view.RED_S)]).style)
     assert "first is here" in view.headline([seen(1, 0)]).plain
-    line = view.headline([seen(1, None, way="to you"), seen(2, None)])
+    line = view.headline([seen(1, None, way="near"), seen(2, None)])
     assert line.plain == " \u25b2 1 coming "
 
 
-def test_position_at_and_nowhere(conn):
+def test_location_at_and_nowhere(conn):
     """Right at a settlement: just its name; nothing near: "-"."""
     nearest = search.Nearest(conn)
-    assert view.position(nearest, 50.0, 30.0) == \
-        "Mykolaivka, North district"
-    assert view.position(nearest, 44.0, 25.0) == "-"
+    assert view.location(nearest, 50.0, 30.0) == \
+        "Mykolaivka, North district, Alpha region"
+    assert view.location(nearest, 44.0, 25.0) == "-"
 
 
 def test_screen_empty_and_course(conn):
@@ -141,12 +159,13 @@ def test_screen_empty_and_course(conn):
     status = {"s": watch.Status("example.org", ok_at=T0)}
     text = text_of(screen.draw(status, T0, (100, 21), screen.threats(T0)))
     lines = text.splitlines()
-    assert "quiet" in lines[10] and "position" not in text
+    assert "quiet" in lines[10] and "location" not in text
     # ~143 km east, flying NNW: closing in, but passing ~140 km off.
     make_tracker(conn).add("s", [drone("a", T0, 50.0, 32.0, heading=350)],
                            T0)
     text = text_of(screen.draw(status, T0, (100, 20), screen.threats(T0)))
     assert "N, passing" in text
+    assert "\u2248185 km/h" in text  # heading alone: the typical speed
 
 
 def test_screen_hides_old_news(conn):

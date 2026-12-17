@@ -161,8 +161,9 @@ tuned on real data:
 - An observation is rejected if it is outside lat 43–54, lon 21–42
   (Ukraine and the launch areas around it), older than 30 min, more
   than 1 min in the future, or farther from its threat's last
-  observation than the class can fly in between (drones 600 km/h,
-  cruise missiles and bombs 1000 km/h, plus 15 km for rough positions;
+  observation than the class can fly in between (piston drones 250
+  km/h, jet drones and drones of unknown engine 600, cruise missiles
+  and bombs 1000, plus 15 km for rough positions;
   ballistic and unknown not checked). Rejections are counted per
   reason; an observation a source repeats is neither stored nor
   counted again.
@@ -237,7 +238,7 @@ to the terminal's size:
   "▲ N coming" when none of them reaches home;
 - a table of the threats within 300 km seen in the last 5 min,
   nearest first, as many as fit, the rest as "… N more": distance,
-  type, course, eta, speed and position, which takes the width left
+  type, course, eta, speed and location, which takes the width left
   over. A threat with no news for longer is off the screen, not out of
   the database: sources drop it about as soon, and a row nobody
   updates only clutters. Unless it has an eta: a Shahed going low
@@ -260,12 +261,18 @@ to the terminal's size:
   rough to about that much); the eta, red rows and the beep count
   only that;
 - course: where the threat flies and what that means for home, in one
-  cell — "SW, to you" when it is coming, "S, passed" when by its
-  line it has gone by its closest point with no newer observation,
-  "N, away" when it is past that point, "E, passing" otherwise, "holding" when
-  it has stood near one place for 3 min, "?" while unknown. Where the
-  threat is now is the position's job, so there is no separate
+  cell — "SW, to you" when it reaches home (so it always has an eta,
+  but for a type with no typical speed), "W, 70 km off" when it is
+  coming but passes that far from home, "E, passing" when it passes
+  farther, "S, passed" when by its line it has gone by its closest
+  point with no newer observation, "N, away" when it is past that
+  point, "holding" when it has stood near one place for 3 min, "?"
+  while unknown. Where the
+  threat is now is the location's job, so there is no separate
   "direction from home";
+- speed: "~430 km/h" when measured; "≈500 km/h", the typical one of
+  the type, when the threat has a heading but no measured speed (the
+  eta counts with it); "-" when neither;
 - eta: the time left until it comes within those 10 km, "now" when it
   is there, "-" when it won't. It counts from the threat's latest
   observation minus that observation's age, so the sources' lag is
@@ -285,10 +292,12 @@ to the terminal's size:
   when the threat reaches home within 5 min; bright when it is coming,
   old news or not; dimmed when unseen for 3 min; plain
   otherwise. No single cell is coloured;
-- position: the nearest settlement from the gazetteer (hamlets left
-  out: their names say little) with its district, or its region where
-  there is none — "Тарасівка, Баштанський район" when the threat is
-  within 3 km of it, "6 km SW of Миролюбівка, Лозівський район"
+- location: the nearest settlement from the gazetteer (hamlets left
+  out: their names say little) with its district and region, the
+  region alone where there is no district, and the bare name where
+  the region is named as the city (Київ, Севастополь) — "Тарасівка, Баштанський
+  район, Миколаївська область" when the threat is within 3 km of it,
+  "6 km SW of Миролюбівка, Лозівський район, Харківська область"
   otherwise. Settlements are kept in memory on a 0.2° grid, so naming
   every threat on every redraw costs next to nothing;
 - motion: a least-squares line through the threat's observations of
@@ -297,8 +306,16 @@ to the terminal's size:
   speed nor heading, and after 3 min it is "holding". That is news,
   not a glitch to filter: Shaheds circle near a town before they
   strike, and channels keep posting "over X", which the sources put
-  at X's centre each time. A single observation has no speed; the
-  heading a source gave still gives its course.
+  at X's centre each time. Observations spanning under 3 min have no
+  speed: positions are rough (two sources put one Shahed ~10 km
+  apart), and in 3 min a Shahed covers about that much, so a line
+  through them is the scatter (a piston Shahed came out at ~500
+  km/h over 54 s). Nor has a measured speed above the type's limit
+  (the same as in "Checking and matching"), or below its slowest
+  flight (piston drones and drones 100 km/h, jet drones 250, cruise
+  missiles 400, bombs 150): a source that kept a Shahed on one spot
+  for 7 min, then moved it 7 km, came out at 43 km/h. Then the heading a source
+  gave still gives its course, at the typical speed of the type.
 
 Without a terminal `watch` only collects (output: see TODO.md).
 
@@ -310,17 +327,18 @@ one wants to see the script at work, or just the picture:
 
 - it polls the sources for 5 min, with the same pollers and writer as
   `watch`, into the same database; in a terminal a status line shows
-  the time left and the sources, as in the screen's bottom border;
-- then it takes every place tagged city as home and gets the threats
-  `watch` would show for it (within 300 km, the same hiding rule);
-- it ranks the cities by threats coming their way, then by threats
-  around at all, then by the soonest arrival, and prints the top 10:
-  city with its district, coming, around, "first in" (the eta of the
-  first to reach it, "-" if none will). Rows with threats coming are
-  bright;
-- only cities: a few dozen, quick to ask for each, and far enough
-  apart that the top is not one cluster of neighbours with the same
-  numbers. Cities with no threats around are left out; none at all:
+  the time left and the sources, as in the screen's bottom border,
+  and under it the top so far, recounted every 5 s; it gives way to
+  the final table at the end;
+- then it gives each threat seen in the last 5 min to the one city
+  nearest to its latest position, if that is within 300 km: a threat
+  circling over a city counts for that city, not for every city
+  within reach, so each threat counts once;
+- it ranks the cities by the threats they got (ties: the city whose
+  threats are nearer on average first) and prints the top 10: city
+  with its district, threats;
+- only places tagged city: a few dozen, each standing for the area
+  around it. Cities with no threats are left out; none at all:
   "quiet".
 
 ## Beep
@@ -360,7 +378,7 @@ one wants to see the script at work, or just the picture:
   must hold on any data — the sources answer in the format we read,
   few impossible jumps, threats and observations agree, speeds within each
   type's limit, the eta runs down with the clock between observations, the
-  bell keeps its rules, every threat has a position. Nothing flying:
+  bell keeps its rules, every threat has a location. Nothing flying:
   skipped.
 - Storage: SQLite, one database for everything, a table per kind of
   data — the gazetteer and the live observations (see "Live data").

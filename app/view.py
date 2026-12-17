@@ -92,10 +92,11 @@ def title(home, clock, width):
 
 
 def coming(t):
-    """Is a Seen threat coming this way: its course is "to you" (its
-    line passes within motion.COMING_KM), or it reaches home?"""
+    """Is a Seen threat coming this way: its course is "to you" or
+    "near" (its line passes within motion.COMING_KM), or it reaches
+    home?"""
     return (t.eta is not None
-            or motion.course_now(t.motion, t.age) == "to you")
+            or motion.course_now(t.motion, t.age) in motion.COMING)
 
 
 def headline(found):
@@ -136,15 +137,15 @@ def footer(status, now):
     return text
 
 
-def position(nearest, lat, lon):
+def location(nearest, lat, lon):
     """Where a threat is, by the nearest settlement: "Широке" when it
-    is right there, "12 km NE of Широке" otherwise, with the district
-    after it, so an unknown village still says where."""
+    is right there, "12 km NE of Широке" otherwise, with its district
+    and region after it, so an unknown village still says where."""
     found = nearest.find(lat, lon)
     if found is None:
         return "-"
     m, km = found
-    where = f"{m.name}, {nearest.district(m)}"
+    where = nearest.label(m)
     if km <= NEAR_KM:
         return where
     east, north = geo.to_km(m.lat, m.lon, lat, lon)
@@ -153,15 +154,19 @@ def position(nearest, lat, lon):
 
 def course(t):
     """Where a Seen threat flies and what that means for home: "SW, to
-    you", "E, passing", "N, away", "S, passed"; "holding" when it has
-    stood near one place for minutes; "?" while the heading is
-    unknown. Where the threat is now, the position column says."""
+    you" (it will be overhead), "W, 70 km off" (it will pass that
+    close), "E, passing", "N, away", "S, passed"; "holding" when it
+    has stood near one place for minutes; "?" while the heading is
+    unknown. Where the threat is now, the location column says."""
     m = t.motion
     if m.course == "holding":
         return "holding"  # circling near one place: no heading to give
     if m.heading is None:
         return "?"
-    return f"{geo.compass(m.heading)}, {motion.course_now(m, t.age)}"
+    way = motion.course_now(m, t.age)
+    if way == "near":
+        way = f"{m.miss:.0f} km off"
+    return f"{geo.compass(m.heading)}, {way}"
 
 
 def row_style(t):
@@ -185,11 +190,23 @@ def eta(seconds):
     return "now" if seconds == 0 else ago(seconds)
 
 
-def row(t):
-    """The table cells of a Seen threat, but its position."""
+def speed(t):
+    """A Seen threat's speed: "~430 km/h" measured; "\u2248500 km/h"
+    the typical one of its type, which its eta counts with when it
+    has a heading but no measured speed; "-" when neither."""
     m = t.motion
-    speed = f"~{m.speed:.0f} km/h" if m.speed is not None else "-"
-    return f"{m.distance:.0f} km", t.type, course(t), eta(t.eta), speed
+    if m.speed is not None:
+        return f"~{m.speed:.0f} km/h"
+    typical = motion.TYPICAL_KMH.get(t.type)
+    if m.heading is not None and typical:
+        return f"\u2248{typical} km/h"
+    return "-"
+
+
+def row(t):
+    """The table cells of a Seen threat, but its location."""
+    return (f"{t.motion.distance:.0f} km", t.type, course(t), eta(t.eta),
+            speed(t))
 
 
 class Bell:  # pylint: disable=too-few-public-methods
@@ -219,8 +236,7 @@ class Bell:  # pylint: disable=too-few-public-methods
 
 def recent(conn, now):
     """What select() reads from the database for now: (types {id:
-    (type, last_seen)}, observations {id: rows}). Read once, it
-    serves any number of homes (the heatmap asks for many)."""
+    (type, last_seen)}, observations {id: rows})."""
     keep = max(HIDE_S, motion.GUESS_S)
     # The motion needs the observations of its whole window, which
     # reaches further back.
@@ -252,14 +268,14 @@ class Screen:
 
     # No age column: staring at the screen, nobody reads it; old news
     # is dimmed (row_style), and the eta already counts the age in.
-    COLUMNS = ("dist", "type", "course", "eta", "speed", "position")
+    COLUMNS = ("dist", "type", "course", "eta", "speed", "location")
     RIGHT = ("dist", "eta", "speed")  # numbers align right
 
     def __init__(self, conn, home):
         """conn: the database; home: the search.Match watched for."""
         self.conn, self.home = conn, home
         self.nearest = search.Nearest(conn)  # loaded once: ~25 k rows
-        self.label = f"{home.name}, {self.nearest.district(home)}"
+        self.label = self.nearest.label(home, region=False)
 
     def threats(self, now):
         """The Seen threats around home now, as select() picks them."""
@@ -287,10 +303,10 @@ class Screen:
         for name in self.COLUMNS:
             table.add_column(name, no_wrap=True, justify="right"
                              if name in self.RIGHT else "left",
-                             ratio=1 if name == "position" else None,
+                             ratio=1 if name == "location" else None,
                              overflow="ellipsis")
         for t in found[:room]:
-            table.add_row(*row(t), position(self.nearest, t.lat, t.lon),
+            table.add_row(*row(t), location(self.nearest, t.lat, t.lon),
                           style=row_style(t))
         if len(found) <= room:
             return table

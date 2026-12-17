@@ -24,7 +24,7 @@ import io
 import pytest
 from rich.console import Console
 
-from app import heat, search, watch
+from app import heat, search, view, watch
 from tests.common import T0, drone, make_tracker, text_of
 
 
@@ -38,32 +38,33 @@ def fixture_cities(conn):
 
 
 def test_hottest(cities):
-    """A drone 55 km north of Lyman flying SSE comes to Lyman (passing
-    ~19 km off: not overhead) and is only around Mykolaivka (passing
-    ~200 km off): Lyman first. A threat far from both counts for
-    neither."""
+    """Each threat counts for the city nearest to it: two near Lyman,
+    one near Mykolaivka; one far from both (over 300 km) for none;
+    one seen before HIDE_S not at all."""
     make_tracker(cities).add("s", [
-        drone("a", T0, 49.5, 37.0, heading=160),
-        drone("b", T0, 48.2, 35.0),
+        drone("old", T0 - view.HIDE_S - 60, 49.1, 37.0)], T0 - 400)
+    make_tracker(cities).add("s", [
+        drone("a", T0, 49.2, 37.0),
+        drone("b", T0, 48.7, 36.3),   # ~60 km from Lyman, ~125 from M.
+        drone("c", T0, 48.2, 35.0),
         drone("far", T0, 52.0, 30.0)], T0)
     hot = heat.hottest(cities, T0 + 60)
-    assert [(h.city.name, h.coming, h.around) for h in hot] == \
-        [("Lyman", 1, 2), ("Mykolaivka", 0, 2)]
-    assert hot[0].first is None
+    assert [(h.city.name, h.threats) for h in hot] == \
+        [("Lyman", 2), ("Mykolaivka", 1)]
     assert len(heat.hottest(cities, T0 + 60, top=1)) == 1
     text = text_of(heat.table(hot, search.Nearest(cities)))
     assert "Lyman, South district" in text
     assert "Mykolaivka, Beta region" in text
 
 
-def test_hottest_first_in(cities):
-    """Ties on coming and around: the sooner arrival first."""
+def test_hottest_ties(cities):
+    """As many threats each: the city they are nearer to first."""
     make_tracker(cities).add("s", [
-        drone("a", T0, 48.3, 35.0, heading=180),
-        drone("b", T0, 49.6, 37.0, heading=180)], T0)
+        drone("a", T0, 48.1, 35.0),
+        drone("b", T0, 49.4, 37.0)], T0)
     hot = heat.hottest(cities, T0)
     assert [h.city.name for h in hot] == ["Mykolaivka", "Lyman"]
-    assert hot[0].first < hot[1].first
+    assert hot[0].km < hot[1].km
 
 
 def test_hottest_quiet(cities):

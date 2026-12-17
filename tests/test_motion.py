@@ -49,17 +49,22 @@ def test_motion_single_observation_and_still():
 
 
 def test_course():
-    """A threat closing in whose line passes within COMING_KM comes to
-    you; one past its closest point flies away; the rest pass."""
+    """A threat closing in: to you when its line passes within
+    REACH_KM, near within COMING_KM, passing beyond; past its closest
+    point it flies away."""
     assert motion.course(0, 50, 180) == "to you"
-    assert motion.course(0, 50, 200) == "to you"   # passes ~17 km off
-    assert motion.course(0, 150, 220) == "to you"  # ~96 km off
+    assert motion.course(0, 50, 190) == "to you"   # passes ~8.7 km off
+    assert motion.course(0, 50, 200) == "near"     # ~17 km off
+    assert motion.course(0, 150, 220) == "near"    # ~96 km off
     assert motion.course(0, 150, 230) == "passing"  # ~115 km off
-    assert motion.course(0, 50, 100) == "to you"   # ~49 km off
+    assert motion.course(0, 50, 100) == "near"     # ~49 km off
     assert motion.course(0, 50, 80) == "away"      # past the closest
     assert motion.course(0, 50, 10) == "away"
     assert motion.course(0, 5, 0) == "away"  # overhead, flying out
     assert motion.course(0, 50, None) is None
+    m = motion.Motion(0, 150, None, 220, "near", None, None)
+    assert m.miss == pytest.approx(96.4, abs=0.5)
+    assert motion.Motion(0, 1, None, None, None, None, None).miss is None
 
 
 def test_reach():
@@ -89,3 +94,33 @@ def test_arrival():
     assert motion.course_now(near, 99) == "to you"
     assert motion.course_now(near, 100) == "passed"  # by the closest
     assert motion.course_now(m, 10 ** 6) == "to you"  # no speed: no time
+
+
+def test_motion_short_span_and_scatter():
+    """The piston Shahed two sources placed ~9 km apart within 54 s:
+    no speed measured from that, the latest heading a source gave
+    instead, at the typical speed. Over 3 min, a speed impossible for
+    the type is the scatter too."""
+    rows = [(T0, 50.1728, 36.2627, 211.0),
+            (T0 + 35, 50.2104, 36.1538, None),
+            (T0 + 54, 50.244, 36.2841, 248.1)]
+    m = motion.motion(50.0, 36.0, rows, "piston_drone")
+    assert m.speed is None and m.heading == 248.1
+    # 14 km a minute east, over 4 min: 840 km/h.
+    rows = [(T0 + i * 60, 50.0, 29.0 + i * 0.195, 90.0 if i == 0 else None)
+            for i in range(5)]
+    m = motion.motion(50.0, 30.0, rows, "piston_drone")
+    assert m.speed is None and m.heading == 90.0
+    assert motion.motion(50.0, 30.0, rows, "cruise").speed == \
+        pytest.approx(838, abs=10)
+
+
+def test_motion_too_slow():
+    """A source kept a Shahed on one spot for 7 min, then moved it 7 km:
+    43 km/h is no flight, the source's heading at the typical speed."""
+    rows = [(T0 - 574, 47.8579, 35.1946, 242.6),
+            (T0 - 436, 47.8579, 35.1946, 242.6),
+            (T0 - 169, 47.8579, 35.1946, 242.6),
+            (T0, 47.8292, 35.1119, None)]
+    m = motion.motion(48.0, 34.0, rows, "drone")
+    assert m.speed is None and m.heading == 242.6

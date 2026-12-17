@@ -1,15 +1,15 @@
 """The heatmap: which cities the threats are around right now.
 
 `nebo_alert heatmap` polls the sources for a few minutes (the same
-pollers and writer as watch, into the same database), then looks at
-the country from every city at once: each city is taken as home and
-gets the threats watch would show for it (view.select). The cities
-are ranked by how many threats are coming their way, then by how
-many are around at all, and the top ones are printed as a table.
+pollers and writer as watch, into the same database), then gives
+each threat seen in the last minutes to the one city nearest to its
+latest position: a threat circling over a city counts for that city,
+not for every city within reach. The cities are ranked by how many
+threats they got, and the top ones are printed as a table.
 
 Only places tagged city are candidates: a few dozen of them, so
-asking for each is quick, and they are far enough apart that the top
-is not one cluster of neighbours with the same numbers.
+finding the nearest is quick, and each stands for the area around
+it.
 
 The live test picks its home the same way (tests/test_live.py).
 
@@ -29,14 +29,15 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 import time
-from typing import NamedTuple, Optional
+from collections import Counter
+from typing import NamedTuple
 
 from rich.console import Group
 from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from app import search, view
+from app import db, geo, search, view
 
 COLLECT_S = 5 * 60  # collect this long before ranking
 TOP = 10            # rows in the table
@@ -46,9 +47,8 @@ REDRAW_S = 5        # the top so far is recounted this often
 class Hot(NamedTuple):
     """A city as the heatmap sees it."""
     city: search.Match
-    coming: int             # threats coming its way (view.coming)
-    around: int             # threats watch would show for it
-    first: Optional[float]  # s until the first reaches it; None: none
+    threats: int    # threats nearer to it than to any other city
+    km: float       # how far they are from it, on average
 
 
 def cities(conn):
@@ -59,34 +59,36 @@ def cities(conn):
 
 
 def hottest(conn, now, top=TOP):
-    """The top cities by threats coming, then around, then the
-    soonest arrival; cities with no threats around are left out."""
-    types, observations = view.recent(conn, now)
-    out = []
-    for city in cities(conn):
-        found = view.select(city, types, observations, now)
-        if not found:
-            continue
-        etas = [t.eta for t in found if t.eta is not None]
-        out.append(Hot(city, sum(1 for t in found if view.coming(t)),
-                       len(found), min(etas) if etas else None))
-    out.sort(key=lambda h: (-h.coming, -h.around,
-                            float("inf") if h.first is None else h.first))
-    return out[:top]
+    """The top cities by the threats seen in the last view.HIDE_S
+    that are nearer to them than to any other city (and within
+    view.RADIUS_KM, so a threat far out at sea counts for none); ties:
+    the threats nearer on average first. Cities with none are left
+    out."""
+    towns = cities(conn)
+    count, km = Counter(), Counter()
+    for rows in db.threat_observations(conn, now - view.HIDE_S).values():
+        lat, lon = rows[-1][1:3]  # where it was last seen
+        city, d = min(((c, geo.haversine_km(lat, lon, c.lat, c.lon))
+                       for c in towns), key=lambda x: x[1],
+                      default=(None, None))
+        if city is not None and d <= view.RADIUS_KM:
+            count[city] += 1
+            km[city] += d
+    hot = [Hot(c, n, km[c] / n) for c, n in count.items()]
+    hot.sort(key=lambda h: (-h.threats, h.km))
+    return hot[:top]
 
 
 def table(hot, nearest):
     """The heatmap as a table; nearest: a search.Nearest, for the
     districts."""
     out = Table(box=None, pad_edge=False, header_style="bold")
-    for name, right in (("#", True), ("city", False), ("coming", True),
-                        ("around", True), ("first in", True)):
+    for name, right in (("#", True), ("city", False), ("threats", True)):
         out.add_column(name, no_wrap=True,
                        justify="right" if right else "left")
     for i, h in enumerate(hot, 1):
-        out.add_row(str(i), f"{h.city.name}, {nearest.district(h.city)}",
-                    str(h.coming), str(h.around), view.eta(h.first),
-                    style="bold" if h.coming else None)
+        out.add_row(str(i), nearest.label(h.city, region=False),
+                    str(h.threats))
     return out
 
 

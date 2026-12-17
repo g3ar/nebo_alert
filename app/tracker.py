@@ -35,7 +35,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 from dataclasses import dataclass, field
 
-from app import db, geo
+from app import db, geo, motion
 
 # An observation is accepted only inside this box: Ukraine plus the launch
 # areas around it (Kursk, Bryansk, Belgorod, the Black and Azov seas).
@@ -43,11 +43,6 @@ LAT_RANGE = (43.0, 54.0)
 LON_RANGE = (21.0, 42.0)
 MAX_AGE_S = 30 * 60   # older observations are no news: dropped
 FUTURE_S = 60         # clocks differ a little; more is an error
-# The fastest a threat of each class can plausibly move, km/h; an observation
-# implying more than this from the threat's last one is an outlier.
-# Ballistic missiles (and unknown types) are not checked.
-MAX_KMH = {"jet_drone": 600, "piston_drone": 600, "drone": 600,
-           "cruise": 1000, "bomb": 1000}
 # Positions are approximate (a few km, a settlement's centre), so a
 # jump check allows this much on top of the distance the speed allows.
 SLACK_KM = 15
@@ -118,7 +113,7 @@ class Tracker:
     def jump(self, t, p):
         """True if p is farther from the threat's last observation than its
         class can fly in the time between them."""
-        vmax = MAX_KMH.get(refine(t.type, p.type))
+        vmax = motion.MAX_KMH.get(refine(t.type, p.type))
         if vmax is None:
             return False
         when, lat, lon, _ = t.last
