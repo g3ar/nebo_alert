@@ -136,3 +136,19 @@ def test_cli_watch(run, monkeypatch):
     assert result.exit_code == 0 and "Lyman" in result.output
     assert started[0][0] == db.DB_PATH and started[0][1].name == "Lyman"
     assert run("watch").exit_code == 1  # no terminal: NAME is required
+
+
+def test_cli_heatmap(run, monkeypatch):
+    """heatmap collects, stops the pollers and prints the cities, or
+    says it is quiet."""
+    stop = cli.watching.threading.Event()
+    monkeypatch.setattr(cli.watching, "start", lambda path: (stop, {}))
+    monkeypatch.setattr(cli.heat, "collect", lambda *args: None)
+    result = run("heatmap", "--minutes", "0")
+    assert result.exit_code == 0 and "quiet" in result.output
+    assert stop.is_set()
+    monkeypatch.setattr(cli.heat, "hottest", lambda conn, now, top: [
+        cli.heat.Hot(search.Match(1, "Lyman", "city", 49.0, 37.0, 4,
+                                  None), 2, 5, 300)])
+    result = run("heatmap", "--top", "3")
+    assert result.exit_code == 0 and "Lyman" in result.output

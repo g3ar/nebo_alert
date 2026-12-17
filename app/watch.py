@@ -91,10 +91,14 @@ def write(conn, inbox, statuses, stop):
         statuses[name].rejected.update(rejected)
 
 
-def run(db_path, home):
-    """Watch for home (a search.Match) until Ctrl+C."""
+def start(db_path):
+    """Start polling every source into the database at db_path, in
+    background threads (daemons: they end with the program); returns
+    (stop, statuses): set stop to end them early; the statuses
+    {source name: Status} they keep up to date."""
     conn = db.connect(db_path)
     centres = db.area_centres(conn)
+    conn.close()
     stop, inbox = threading.Event(), queue.Queue()
     sources = [cls(centres) for cls in SOURCES]
     statuses = {s.name: Status(s.host) for s in sources}
@@ -108,6 +112,13 @@ def run(db_path, home):
         daemon=True))
     for t in threads:
         t.start()
+    return stop, statuses
+
+
+def run(db_path, home):
+    """Watch for home (a search.Match) until Ctrl+C."""
+    conn = db.connect(db_path)
+    stop, statuses = start(db_path)
     try:
         if console.is_terminal:
             show(conn, home, statuses)

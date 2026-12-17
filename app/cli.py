@@ -1,4 +1,5 @@
-"""The `nebo_alert` command line: init, locate, distance, watch.
+"""The `nebo_alert` command line: init, locate, distance, watch,
+heatmap.
 
 Only argument handling and output live here; the work is done by the
 other modules. Typer turns the functions below into subcommands, their
@@ -21,13 +22,15 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 import os
+import time
 
 import requests
 import typer
 from rich import get_console
 
 # watch is aliased: the command function below has the same name.
-from app import db, gazetteer, geo, picker, search, tree, watch as watching
+from app import db, gazetteer, geo, heat, picker, search, tree
+from app import watch as watching
 
 app = typer.Typer(no_args_is_help=True, add_completion=False,
                   help="Early warning for fast air threats near one "
@@ -179,3 +182,29 @@ def watch(words: list[str] = typer.Argument(None, metavar="[NAME]",
         show_one(conn, home)  # a log says what is watched; a screen will
     conn.close()
     watching.run(db.DB_PATH, home)
+
+
+@app.command()
+def heatmap(
+        minutes: float = typer.Option(heat.COLLECT_S / 60, "--minutes",
+                                      help="How long to collect."),
+        top: int = typer.Option(heat.TOP, "--top",
+                                help="How many cities to show.")):
+    """The cities with the most threats around them now.
+
+    Polls the threat sources for a few minutes (storing them, as watch
+    does), then ranks the cities by threats coming their way, then by
+    threats around them, as watch would show them for each.
+    """
+    conn = open_db()
+    stop, statuses = watching.start(db.DB_PATH)
+    try:
+        heat.collect(minutes * 60, statuses, console, conn, top)
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
+    stop.set()
+    hot = heat.hottest(conn, int(time.time()), top)
+    if not hot:
+        console.print("quiet: no threats around any city")
+        return
+    console.print(heat.table(hot, search.Nearest(conn)))

@@ -32,5 +32,8 @@ and remove it from here.
       threat a dot with an arrow where it flies, coloured as its row,
       fading with the age of its news; drawn with Braille cells (2x4
       dots each), no new dependency; hidden in a narrow terminal.
-- [ ] Strike history: where threats hit (their targets), kept in its
-      own table of the same database, for analysing attacks later.
+- [ ] Strike history: where threats hit (their actual targets), kept
+      in its own table of the same database. Worth it three ways: for
+      the calculations (targets hit before say where the next threats
+      are likely aimed, so the risk for home), for analysing attacks
+      later, and as a record for a tribunal.

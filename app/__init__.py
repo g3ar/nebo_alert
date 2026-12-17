@@ -11,7 +11,8 @@ beeping when one is about to reach it.
 
 How the code in app/ is laid out (read in this order):
 
-    cli.py        the `nebo_alert` command: init, locate, distance, watch
+    cli.py        the `nebo_alert` command: init, locate, distance, watch,
+                  heatmap
     gazetteer.py  what `init` does: download, read, write, report
     net.py        network calls: retries 1..128 s, resumable download
     osm.py        reading the OpenStreetMap extract (.osm.pbf)
@@ -25,6 +26,7 @@ How the code in app/ is laid out (read in this order):
     motion.py     speed, heading, course, time to reach home
     view.py       the live screen of `watch`, when to beep
     watch.py      threads: pollers, the writer, the screen
+    heat.py       the heatmap: cities ranked by threats around them
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 

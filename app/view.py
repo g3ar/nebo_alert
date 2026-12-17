@@ -51,7 +51,9 @@ STALE_S = 3 * 60
 # it is coming (motion.arrival: at most GUESS_S after its news).
 HIDE_S = 5 * 60
 RED_S = 5 * 60   # reaching home sooner than this: a red row
-BELL_S = 3 * 60  # reaching home sooner than this: beep, once a threat
+# Reaching home sooner than this: beep, once a threat. The same as
+# RED_S: the moment a row turns red is the moment to look up.
+BELL_S = RED_S
 QUIET_S = 5 * 60  # at most one beep per this long
 NEAR_KM = 3  # closer than this to a settlement, the threat is "at" it
 # Lines the screen spends besides the threat rows: the two borders, the
@@ -89,16 +91,27 @@ def title(home, clock, width):
                          (clock, "bold"))
 
 
+def coming(t):
+    """Is a Seen threat coming this way: its course is "to you" (its
+    line passes within motion.COMING_KM), or it reaches home?"""
+    return (t.eta is not None
+            or motion.course_now(t.motion, t.age) == "to you")
+
+
 def headline(found):
     """How things are, in one line: quiet, threats around but none
-    coming, or how many are coming and how soon the first."""
-    coming = [t.eta for t in found if t.eta is not None]
-    if coming:
-        first = min(coming)
+    coming, or how many are coming and how soon the first reaches
+    home, if any will."""
+    n = sum(1 for t in found if coming(t))
+    etas = [t.eta for t in found if t.eta is not None]
+    if etas:
+        first = min(etas)
         when = "is here" if first == 0 else f"in {ago(first)}"
-        return Text(f" \u25b2 {len(coming)} coming \u2014 first {when} ",
+        return Text(f" \u25b2 {n} coming \u2014 first {when} ",
                     style="bold white on red" if first <= RED_S
                     else "bold yellow")
+    if n:
+        return Text(f" \u25b2 {n} coming ", style="bold yellow")
     if found:
         return Text(f"{len(found)} threats within {RADIUS_KM} km, "
                     "none coming")
@@ -153,11 +166,13 @@ def course(t):
 
 def row_style(t):
     """The one style of a Seen threat's row, the first that fits: red
-    when it reaches home within RED_S, bright when it reaches it later
-    (old news or not: either it is still coming), dimmed when its news
-    is old, plain otherwise."""
-    if t.eta is not None:
-        return "bold red" if t.eta <= RED_S else "bold"
+    when it reaches home within RED_S, bright when it is coming (old
+    news or not: either it is still coming), dimmed when its news is
+    old, plain otherwise."""
+    if t.eta is not None and t.eta <= RED_S:
+        return "bold red"
+    if coming(t):
+        return "bold"
     if t.age > STALE_S:
         return "dim"
     return None
@@ -202,6 +217,36 @@ class Bell:  # pylint: disable=too-few-public-methods
         return True
 
 
+def recent(conn, now):
+    """What select() reads from the database for now: (types {id:
+    (type, last_seen)}, observations {id: rows}). Read once, it
+    serves any number of homes (the heatmap asks for many)."""
+    keep = max(HIDE_S, motion.GUESS_S)
+    # The motion needs the observations of its whole window, which
+    # reaches further back.
+    since = now - keep - motion.WINDOW_S
+    return (db.recent_threats(conn, now - keep),
+            db.threat_observations(conn, since))
+
+
+def select(home, types, observations, now):
+    """The Seen threats within RADIUS_KM of home (a search.Match),
+    nearest first: those seen in the last HIDE_S, and older ones still
+    coming home; types and observations as recent() gives them."""
+    out = []
+    for tid, rows in observations.items():
+        if tid not in types:
+            continue
+        type_ = types[tid][0]
+        m = motion.motion(home.lat, home.lon, rows, type_)
+        age = now - rows[-1][0]
+        eta_s = motion.arrival(m, age)
+        if m.distance <= RADIUS_KM and (age <= HIDE_S or eta_s is not None):
+            out.append(Seen(tid, m, type_, age, rows[-1][1], rows[-1][2],
+                            eta_s))
+    return sorted(out, key=lambda t: t.motion.distance)
+
+
 class Screen:
     """The screen of one watch run: what to read and around where."""
 
@@ -217,26 +262,8 @@ class Screen:
         self.label = f"{home.name}, {self.nearest.district(home)}"
 
     def threats(self, now):
-        """The Seen threats within RADIUS_KM, nearest first: those
-        seen in the last HIDE_S, and older ones still coming home."""
-        keep = max(HIDE_S, motion.GUESS_S)
-        types = db.recent_threats(self.conn, now - keep)
-        # The motion needs the observations of its whole window, which
-        # reaches further back.
-        since = now - keep - motion.WINDOW_S
-        out = []
-        for tid, rows in db.threat_observations(self.conn, since).items():
-            if tid not in types:
-                continue
-            type_ = types[tid][0]
-            m = motion.motion(self.home.lat, self.home.lon, rows, type_)
-            age = now - rows[-1][0]
-            eta_s = motion.arrival(m, age)
-            if m.distance <= RADIUS_KM and (age <= HIDE_S
-                                            or eta_s is not None):
-                out.append(Seen(tid, m, type_, age, rows[-1][1],
-                                rows[-1][2], eta_s))
-        return sorted(out, key=lambda t: t.motion.distance)
+        """The Seen threats around home now, as select() picks them."""
+        return select(self.home, *recent(self.conn, now), now)
 
     def draw(self, status, now, size, found):
         """The whole screen for this moment, size (width, height) of

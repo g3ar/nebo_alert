@@ -7,8 +7,7 @@ plan; this test goes where the threats are:
 
 1. it polls every source for COLLECT_S with the real pollers and
    writer, into a copy of the database (the real one is not touched);
-2. it picks home: the settlement with the most active threats
-   within AROUND_KM;
+2. it picks home: the top city of the heatmap (heat.hottest);
 3. it watches home for COLLECT_S more, redrawing as watch does
    and recording every frame and every beep;
 4. it checks what must hold on any data: the sources answer in the
@@ -34,24 +33,18 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 import os
-import queue
 import shutil
-import threading
 import time
-from collections import Counter
 
 import pytest
 
-from app import db, geo, search, tracker, view, watch
-from app.sources import SOURCES
+from app import db, heat, search, tracker, view, watch
 from tests.common import text_of
 
 pytestmark = pytest.mark.live
 
 COLLECT_S = 3 * 60   # each phase: picking home, watching it
-AROUND_KM = 30       # "around" a settlement
 ACTIVE_S = view.STALE_S  # active: an observation in the last 3 min
-TYPE_RANK = {"city": 3, "town": 2, "village": 1}  # ties: the bigger
 
 
 def say(text):
@@ -75,48 +68,10 @@ def fixture_live_db(tmp_path):
     conn.close()
 
 
-def start(db_path, stop):
-    """The pollers and the writer of watch.run, without the screen;
-    returns the statuses they keep up to date."""
-    conn = db.connect(db_path)
-    sources = [cls(db.area_centres(conn)) for cls in SOURCES]
-    conn.close()
-    statuses = {s.name: watch.Status(s.host) for s in sources}
-    inbox = queue.Queue()
-    for s in sources:
-        threading.Thread(target=watch.poll, daemon=True,
-                         args=(s, inbox, statuses[s.name], stop)).start()
-    threading.Thread(
-        target=lambda: watch.write(db.connect(db_path), inbox, statuses,
-                                   stop), daemon=True).start()
-    return statuses
-
-
 def active(conn, now):
     """The latest (lat, lon) of each threat active at now."""
     rows = db.threat_observations(conn, now - ACTIVE_S)
     return [r[-1][1:3] for r in rows.values()]
-
-
-def pick_home(conn, now):
-    """The settlement (search.Match) with the most active threats
-    within AROUND_KM, and how many; (None, 0) if nothing is active."""
-    nearest = search.Nearest(conn)
-    count, km = Counter(), Counter()
-    rings = int(AROUND_KM / 111 / nearest.CELL_DEG) + 2
-    for lat, lon in active(conn, now):
-        centre = nearest.cell(lat, lon)
-        for r in range(rings + 1):
-            for m in nearest.ring(centre, r):
-                d = geo.haversine_km(lat, lon, m.lat, m.lon)
-                if d <= AROUND_KM:
-                    count[m] += 1
-                    km[m] += d
-    if not count:
-        return None, 0
-    best = max(count, key=lambda m: (count[m], TYPE_RANK.get(m.type, 0),
-                                     -km[m]))
-    return best, count[best]
 
 
 def wait(seconds, conn, what):
@@ -160,17 +115,17 @@ def watch_home(conn, home, statuses, monkeypatch):
 def test_live(live_db, monkeypatch):
     """Collect, pick home, watch it, check."""
     path, conn = live_db
-    stop = threading.Event()
-    statuses = start(path, stop)
+    stop, statuses = watch.start(path)
     try:
         say(f"collecting for {COLLECT_S} s to find home")
         wait(COLLECT_S, conn, "collecting")
-        home, n = pick_home(conn, int(time.time()))
-        if home is None:
-            pytest.skip("quiet: no active threats anywhere")
+        hot = heat.hottest(conn, int(time.time()), 1)
+        if not hot:
+            pytest.skip("quiet: no threats around any city")
+        home = hot[0].city
         nearest = search.Nearest(conn)
         say(f"home: {home.name}, {nearest.district(home)}: "
-            f"{n} active threats within {AROUND_KM} km")
+            f"{hot[0].coming} threats coming, {hot[0].around} around")
         frames, beeps, text = watch_home(conn, home, statuses,
                                            monkeypatch)
     finally:

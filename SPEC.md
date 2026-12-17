@@ -98,9 +98,11 @@ Not used:
    matching").
 3. Motion vector: regression over the observations of the last N
    minutes, not over the last two.
-4. Time to arrival: the line extended ahead; the threat reaches home
-   when it comes within 10 km (see "Live screen", "Beep").
-5. Trigger: less than 3 min to arrival; a ballistic signal for the
+4. Two circles around home, on the line extended ahead: a threat is
+   coming this way when its line passes within 100 km; it reaches
+   home when it comes within 10 km, and the time to arrival counts to
+   that (see "Live screen", "Beep").
+5. Trigger: less than 5 min to arrival; a ballistic signal for the
    city is still to come (TODO.md).
 6. Thresholds in time ("less than N min to you"), not in km: the speed
    of each type is already in the time.
@@ -231,7 +233,8 @@ to the terminal's size:
 - headline, the one line to read at a glance: "✓ quiet — no threats
   within 300 km" (green), "N threats within 300 km, none coming", or
   "▲ N coming — first in 4m" (yellow; a red banner when the first is
-  within 5 min, "first is here" when it is within 10 km);
+  within 5 min, "first is here" when it is within 10 km), or just
+  "▲ N coming" when none of them reaches home;
 - a table of the threats within 300 km seen in the last 5 min,
   nearest first, as many as fit, the rest as "… N more": distance,
   type, course, eta, speed and position, which takes the width left
@@ -249,12 +252,17 @@ to the terminal's size:
   stored, rejected) are for debugging and stay off the screen;
 - a settlement given by a name that matches it alone is not printed
   before the screen (the frame names it); without a terminal it is;
-- reaching home: the threat's line, extended straight ahead, comes
-  within 10 km of home (positions are rough to about that much);
+- coming: the threat's line, extended straight ahead, is still
+  closing in on home and passes within 100 km of it. Wide on purpose:
+  a Shahed passing 50 km off may turn, and whoever watches wants to
+  see it long before it is overhead;
+- reaching home: the line comes within 10 km of home (positions are
+  rough to about that much); the eta, red rows and the beep count
+  only that;
 - course: where the threat flies and what that means for home, in one
-  cell — "SW, to you" when it reaches home, "S, passed" when by its
-  line it has gone through and out again with no newer observation,
-  "N, away" when it flies off, "E, passing" otherwise, "holding" when
+  cell — "SW, to you" when it is coming, "S, passed" when by its
+  line it has gone by its closest point with no newer observation,
+  "N, away" when it is past that point, "E, passing" otherwise, "holding" when
   it has stood near one place for 3 min, "?" while unknown. Where the
   threat is now is the position's job, so there is no separate
   "direction from home";
@@ -265,10 +273,17 @@ to the terminal's size:
   heading alone the typical one of the type (drones 185 km/h, jet
   drones 500, cruise missiles 800, guided bombs 400; ballistic and
   unknown types get no eta). No eta from an observation older than 10
-  min, nor once the threat has gone past by the line;
+  min, nor once the threat has gone past by the line. The eta is a
+  theoretical figure from the latest data, a measure of the risk for
+  home, not a forecast: it is computed from the first observation on
+  and again with every new one, so it holds only while the threat
+  keeps its course, and how far ahead it means anything depends on
+  the threat (a drone 300 km off has an hour and a half to turn, a
+  cruise missile minutes). There is no horizon and no confidence mark
+  on it: it is read as approximate by definition;
 - colour marks whole rows only, by one rule, the first that fits: red
-  when the threat reaches home within 5 min; bright when it reaches it
-  later, old news or not; dimmed when unseen for 3 min; plain
+  when the threat reaches home within 5 min; bright when it is coming,
+  old news or not; dimmed when unseen for 3 min; plain
   otherwise. No single cell is coloured;
 - position: the nearest settlement from the gazetteer (hamlets left
   out: their names say little) with its district, or its region where
@@ -287,15 +302,36 @@ to the terminal's size:
 
 Without a terminal `watch` only collects (output: see TODO.md).
 
+## Heatmap
+
+`nebo_alert heatmap [--minutes 5] [--top 10]` shows where in the
+country the threats are now, for when nothing flies over home and
+one wants to see the script at work, or just the picture:
+
+- it polls the sources for 5 min, with the same pollers and writer as
+  `watch`, into the same database; in a terminal a status line shows
+  the time left and the sources, as in the screen's bottom border;
+- then it takes every place tagged city as home and gets the threats
+  `watch` would show for it (within 300 km, the same hiding rule);
+- it ranks the cities by threats coming their way, then by threats
+  around at all, then by the soonest arrival, and prints the top 10:
+  city with its district, coming, around, "first in" (the eta of the
+  first to reach it, "-" if none will). Rows with threats coming are
+  bright;
+- only cities: a few dozen, quick to ask for each, and far enough
+  apart that the top is not one cluster of neighbours with the same
+  numbers. Cities with no threats around are left out; none at all:
+  "quiet".
+
 ## Beep
 
 - The terminal beeps (its bell, `\a`) when a threat's eta first drops
-  to 3 min: once per threat.
-- At most one beep per 5 min. A threat that comes within 3 min during
+  to 5 min, as its row turns red: once per threat.
+- At most one beep per 5 min. A threat that comes within 5 min during
   that pause doesn't beep, not then and not later: its row is red, and
   a late beep would blur what a beep means.
 - Who has beeped is kept in memory only. After a restart a threat
-  already within 3 min beeps again: whoever just started watching
+  already within 5 min beeps again: whoever just started watching
   needs to hear it.
 
 ## Implementation
@@ -319,9 +355,8 @@ Without a terminal `watch` only collects (output: see TODO.md).
   real map committed as `tests/data/sample.osm.pbf`.
 - The live test (`pipenv run live`, ~6 min, skipped by `test`) is the
   one that uses the network and the real gazetteer (copied; threats go
-  to the copy): it polls the sources for 3 min, picks the settlement
-  with the most threats active in the last 3 min within 30 km as
-  home, watches it for 3 min more as `watch` does, and checks what
+  to the copy): it polls the sources for 3 min, picks the top city of
+  the heatmap as home, watches it for 3 min more as `watch` does, and checks what
   must hold on any data — the sources answer in the format we read,
   few impossible jumps, threats and observations agree, speeds within each
   type's limit, the eta runs down with the clock between observations, the
@@ -352,6 +387,7 @@ Without a terminal `watch` only collects (output: see TODO.md).
   | `motion.py` | speed, heading, course, arrival: from observations |
   | `view.py` | the live screen of `watch`, when to beep |
   | `watch.py` | threads: pollers, the writer, the screen |
+  | `heat.py` | the heatmap: cities ranked by threats around them |
 
   New stages (tracking, alerts) get their own modules when they are
   built, not before.

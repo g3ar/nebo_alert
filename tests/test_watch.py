@@ -86,10 +86,10 @@ def iso(t):
 
 def test_drone_comes_in(conn, monkeypatch):
     """End to end: NEPTUN reports a drone flying south at 185 km/h
-    straight at home, every 30 s from 22 km away. Each response goes
-    through the source, the tracker and one redraw: the row turns red
-    once the drone is 5 min out, and the terminal beeps once, at the
-    first redraw that has it 3 min out."""
+    straight at home, every 30 s from 30 km away. Each response goes
+    through the source, the tracker and one redraw: the row is bright
+    while it comes, turns red once the drone is 5 min out, and the
+    terminal beeps once, at that same redraw."""
     beeps = []
     monkeypatch.setattr(watch.console, "bell", lambda: beeps.append(1))
     home = search.search(conn, "mykolaivka", ["oak"])[0][0]
@@ -98,9 +98,9 @@ def test_drone_comes_in(conn, monkeypatch):
     screen, bell = view.Screen(conn, home), view.Bell()
     km_per_poll = 185 / 3600 * 30
     styles = []
-    for k in range(6):
+    for k in range(9):
         t = T0 + 30 * k
-        lat = home.lat + (22 - k * km_per_poll) / 111.2
+        lat = home.lat + (30 - k * km_per_poll) / 111.2
         response = {"threats": [{
             "id": "trk_9", "type": "uav", "status": "active",
             "lat": lat, "lon": home.lon, "updatedAt": iso(t)}]}
@@ -108,7 +108,9 @@ def test_drone_comes_in(conn, monkeypatch):
         watch.frame(screen, bell, statuses, t + 5)
         styles.append(view.row_style(screen.threats(t + 5)[0]))
         if k == 2:
-            assert beeps == [1]  # 18.9 km: under 3 min to 10 km
+            assert not beeps  # 26.9 km: just over 5 min to 10 km
+        if k == 3:
+            assert beeps == [1]  # 25.4 km: under 5 min
     # The first observation alone has no heading, so no eta yet.
-    assert styles == [None] + ["bold red"] * 5
+    assert styles == [None] + ["bold"] * 2 + ["bold red"] * 6
     assert beeps == [1]

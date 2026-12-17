@@ -49,20 +49,23 @@ def test_motion_single_observation_and_still():
 
 
 def test_course():
-    """A threat 50 km north of home: flying S reaches it, and so does a
-    heading that still passes within REACH_KM; E is past it, N away."""
+    """A threat closing in whose line passes within COMING_KM comes to
+    you; one past its closest point flies away; the rest pass."""
     assert motion.course(0, 50, 180) == "to you"
-    assert motion.course(0, 50, 190) == "to you"   # passes ~8.7 km off
-    assert motion.course(0, 50, 200) == "passing"  # ~17 km off
-    assert motion.course(0, 50, 100) == "passing"
+    assert motion.course(0, 50, 200) == "to you"   # passes ~17 km off
+    assert motion.course(0, 150, 220) == "to you"  # ~96 km off
+    assert motion.course(0, 150, 230) == "passing"  # ~115 km off
+    assert motion.course(0, 50, 100) == "to you"   # ~49 km off
+    assert motion.course(0, 50, 80) == "away"      # past the closest
     assert motion.course(0, 50, 10) == "away"
-    assert motion.course(0, 5, 0) == "to you"  # inside, flying out
+    assert motion.course(0, 5, 0) == "away"  # overhead, flying out
     assert motion.course(0, 50, None) is None
 
 
 def test_reach():
-    """Where along its heading a threat enters and leaves the circle."""
+    """Where along its heading a threat enters and leaves a circle."""
     assert motion.reach(0, 50, 180) == pytest.approx((40, 60))
+    assert motion.reach(0, 150, 180, 100) == pytest.approx((50, 250))
     assert motion.reach(0, 5, 0) == pytest.approx((0, 5))
     assert motion.reach(0, 50, 0) is None   # flying away
     assert motion.reach(0, 50, 90) is None  # misses
@@ -75,13 +78,14 @@ def test_arrival():
     m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "drone")
     assert m.speed is None and m.course == "to you"
     assert m.enter == pytest.approx(40 / 185 * 3600, rel=0.01)  # ~13 min
+    assert m.closest == pytest.approx(50 / 185 * 3600, rel=0.01)
     assert motion.arrival(m, 60) == pytest.approx(m.enter - 60)
     assert motion.arrival(m, motion.GUESS_S + 1) is None
     m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "unknown")
     assert m.course == "to you" and m.enter is None  # no speed to guess
-    near = motion.Motion(0, 5, 185, 180, "to you", 0, 300)
+    near = motion.Motion(0, 5, 185, 180, "to you", 0, 300, 100)
     assert motion.arrival(near, 60) == 0           # there already
     assert motion.arrival(near, 300) is None       # gone past by now
-    assert motion.course_now(near, 299) == "to you"
-    assert motion.course_now(near, 300) == "passed"
+    assert motion.course_now(near, 99) == "to you"
+    assert motion.course_now(near, 100) == "passed"  # by the closest
     assert motion.course_now(m, 10 ** 6) == "to you"  # no speed: no time

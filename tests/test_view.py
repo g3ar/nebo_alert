@@ -22,9 +22,11 @@ from app import motion, search, view, watch
 from tests.common import T0, drone, make_tracker, text_of
 
 
-def seen(tid, eta, age=60):
-    """A Seen threat with only what the bell and colours look at."""
-    m = motion.Motion(0, 50, 185, 180, "to you", None, None)
+def seen(tid, eta, age=60, way=None):
+    """A Seen threat with only what the bell and colours look at; its
+    course way is "to you" if it reaches home, "passing" otherwise."""
+    way = way or ("to you" if eta is not None else "passing")
+    m = motion.Motion(0, 50, 185, 180, way, None, None)
     return view.Seen(tid, m, "drone", age, 50.0, 30.0, eta)
 
 
@@ -35,6 +37,9 @@ def test_row_style():
     assert view.row_style(seen(1, 600, age=view.STALE_S + 1)) == "bold"
     assert view.row_style(seen(1, None)) is None
     assert view.row_style(seen(1, None, age=view.STALE_S + 1)) == "dim"
+    # Coming this way, but it won't be overhead: bright all the same.
+    assert view.row_style(seen(1, None, age=view.STALE_S + 1,
+                               way="to you")) == "bold"
 
 
 def test_bell():
@@ -107,7 +112,7 @@ def test_footer():
 
 def test_headline():
     """Quiet; threats around; coming, and how soon the first; red when
-    the first is within RED_S."""
+    the first is within RED_S; coming, but none reaching home."""
     assert "quiet" in view.headline([]).plain
     assert view.headline([seen(1, None)]).plain == \
         "1 threats within 300 km, none coming"
@@ -116,6 +121,8 @@ def test_headline():
     assert "red" not in str(line.style)
     assert "red" in str(view.headline([seen(1, view.RED_S)]).style)
     assert "first is here" in view.headline([seen(1, 0)]).plain
+    line = view.headline([seen(1, None, way="to you"), seen(2, None)])
+    assert line.plain == " \u25b2 1 coming "
 
 
 def test_position_at_and_nowhere(conn):
@@ -135,7 +142,8 @@ def test_screen_empty_and_course(conn):
     text = text_of(screen.draw(status, T0, (100, 21), screen.threats(T0)))
     lines = text.splitlines()
     assert "quiet" in lines[10] and "position" not in text
-    make_tracker(conn).add("s", [drone("a", T0, 50.0, 30.5, heading=0)],
+    # ~143 km east, flying NNW: closing in, but passing ~140 km off.
+    make_tracker(conn).add("s", [drone("a", T0, 50.0, 32.0, heading=350)],
                            T0)
     text = text_of(screen.draw(status, T0, (100, 20), screen.threats(T0)))
     assert "N, passing" in text

@@ -8,14 +8,16 @@ there is nothing to measure; then the heading a source gave, if any,
 still says where the threat is going, at the typical speed of its
 type.
 
-Where that takes it: the line is extended straight ahead. A threat
-"reaches" home when the line enters the circle of REACH_KM around it
-(positions are rough to about that much); the course is "to you" then
-("passed" once the line has taken it out again), "away" when it flies
-off, "passing" otherwise. The times it enters and
-leaves the circle count from its latest observation, so whatever the sources
-lag behind is already spent from them; arrival() turns them into the
-time left now.
+Where that takes it: the line is extended straight ahead. Two circles
+around home ask two questions. Is it coming this way? The course is
+"to you" while the line is still closing in on home and will pass
+within COMING_KM of it ("passed" once the line has taken it by the
+closest point), "away" when it flies off, "passing" otherwise. Will
+it be overhead? It "reaches" home when the line enters the circle of
+REACH_KM (positions are rough to about that much); the times it
+enters and leaves that circle count from its latest observation, so
+whatever the sources lag behind is already spent from them; arrival()
+turns them into the time left now.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -49,6 +51,10 @@ STILL_KMH = 20
 # sources put at X's centre each time. Shorter, it is just unknown.
 HOLD_S = 3 * 60
 REACH_KM = 10  # the line passing this close to home reaches it
+# The line passing this close to home: the threat is coming this way.
+# Far wider than REACH_KM: a Shahed passing 50 km off may turn, and
+# whoever watches wants to see it before it is overhead.
+COMING_KM = 100
 # The speed assumed when only a source's heading is known, km/h, by
 # type. Types not listed (ballistic, unknown) get no arrival time.
 TYPICAL_KMH = {"drone": 185, "piston_drone": 185, "jet_drone": 500,
@@ -67,12 +73,17 @@ class Motion:  # pylint: disable=too-many-instance-attributes
     north: float
     speed: Optional[float]      # km/h, measured; None if unknown
     heading: Optional[float]    # degrees from north; None if unknown
-    course: Optional[str]       # "to you", "passing", "away",
-                                # "holding" (standing for HOLD_S);
-                                # None if the heading is unknown
+    course: Optional[str]       # "to you" (within COMING_KM),
+                                # "passing", "away", "holding"
+                                # (standing for HOLD_S); None if the
+                                # heading is unknown
     enter: Optional[float]      # s after its latest observation when it comes
     leave: Optional[float]      # within REACH_KM of home and leaves
                                 # again; None if it doesn't or the
+                                # speed is unknown
+    closest: Optional[float] = None  # s after its latest observation
+                                # when a threat "to you" passes
+                                # closest; None otherwise or if the
                                 # speed is unknown
 
     @property
@@ -88,32 +99,41 @@ def slope(ts, vs):
     return sum((t - mt) * (v - mv) for t, v in zip(ts, vs)) / var
 
 
-def reach(east, north, heading):
+def along(east, north, heading):
+    """How far, km along the heading, a threat east, north km from home
+    is past its closest point to home: < 0 while flying closer."""
+    return east * math.sin(math.radians(heading)) + \
+        north * math.cos(math.radians(heading))
+
+
+def reach(east, north, heading, radius=REACH_KM):
     """Where, km along the heading, a threat east, north km from home
-    enters the circle of REACH_KM around home and leaves it: (enter,
+    enters the circle of radius km around home and leaves it: (enter,
     leave), enter 0 if it is inside already; None if the line misses
     the circle or the circle is behind."""
-    along = east * math.sin(math.radians(heading)) + \
-        north * math.cos(math.radians(heading))  # < 0: flying closer
-    miss2 = east ** 2 + north ** 2 - along ** 2  # closest pass, squared
-    if miss2 > REACH_KM ** 2:
+    past = along(east, north, heading)
+    miss2 = east ** 2 + north ** 2 - past ** 2  # closest pass, squared
+    if miss2 > radius ** 2:
         return None
-    half = math.sqrt(REACH_KM ** 2 - miss2)
-    if -along + half <= 0:
+    half = math.sqrt(radius ** 2 - miss2)
+    if -past + half <= 0:
         return None
-    return max(-along - half, 0), -along + half
+    return max(-past - half, 0), -past + half
 
 
 def course(east, north, heading):
-    """What a heading means for home: "to you", "passing", "away", or
-    None when the heading is unknown."""
+    """What a heading means for home: "to you" while the threat closes
+    in and its line passes within COMING_KM, "away" once it is past
+    its closest point, "passing" otherwise; None when the heading is
+    unknown."""
     if heading is None:
         return None
-    if reach(east, north, heading):
+    past = along(east, north, heading)
+    if past >= 0:
+        return "away"
+    if reach(east, north, heading, COMING_KM):
         return "to you"
-    along = east * math.sin(math.radians(heading)) + \
-        north * math.cos(math.radians(heading))
-    return "away" if along > 0 else "passing"
+    return "passing"
 
 
 def measure(home_lat, home_lon, recent):
@@ -146,21 +166,33 @@ def motion(home_lat, home_lon, rows, type_=None):
     east, north = geo.to_km(home_lat, home_lon, last[1], last[2])
     speed, heading, holding = measure(
         home_lat, home_lon, [r for r in rows if r[0] >= last[0] - WINDOW_S])
-    enter = leave = None
-    kmh = speed or TYPICAL_KMH.get(type_)
-    span = reach(east, north, heading) if heading is not None else None
-    if span and kmh:
-        enter, leave = (km / kmh * 3600 for km in span)
-    return Motion(east, north, speed, heading,
-                  "holding" if holding else course(east, north, heading),
-                  enter, leave)
+    way = "holding" if holding else course(east, north, heading)
+    return Motion(east, north, speed, heading, way,
+                  *times(east, north, heading, way,
+                         speed or TYPICAL_KMH.get(type_)))
+
+
+def times(east, north, heading, way, kmh):
+    """(enter, leave, closest) of a Motion: s after the observation
+    east, north km from home until the threat enters the circle of
+    REACH_KM and leaves it, and until a threat on course way passes
+    closest if way is "to you"; None for what the line or the speed
+    kmh (None: unknown) doesn't tell."""
+    if heading is None or not kmh:
+        return None, None, None
+    span = reach(east, north, heading)
+    enter, leave = ((km / kmh * 3600 for km in span) if span
+                    else (None, None))
+    closest = (-along(east, north, heading) / kmh * 3600
+               if way == "to you" else None)
+    return enter, leave, closest
 
 
 def course_now(m, age):
     """The course of Motion m now, its latest observation age s old: as at
-    that observation, but "passed" once the line has taken it through the
-    circle around home and out again (when the speed says when)."""
-    if m.course == "to you" and m.leave is not None and age >= m.leave:
+    that observation, but "passed" once the line has taken it by its
+    closest point to home (when the speed says when)."""
+    if m.course == "to you" and m.closest is not None and age >= m.closest:
         return "passed"
     return m.course
 
