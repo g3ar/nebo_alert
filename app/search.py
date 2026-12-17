@@ -77,9 +77,15 @@ def search(db, query, filters=()):
         if sid not in found or found[sid].alias:
             found[sid] = Match(sid, name, type_, lat, lon, aid, matched)
     filters = [norm_name(f) for f in filters if f.strip()]
+    if not filters:
+        return list(found.values()), areas
+    # Each area name is normalized once, not once per match: a short
+    # query matches thousands of settlements, and the interactive
+    # search (picker.py) runs this on every keystroke.
+    normed = {aid: norm_name(n) for aid, (n, _) in areas.items()}
 
     def passes(match):
-        names = [norm_name(areas[a][0]) for a in path(areas, match.area_id)]
+        names = [normed[a] for a in path(areas, match.area_id)]
         return all(any(f in n for n in names) for f in filters)
 
     return [m for m in found.values() if passes(m)], areas

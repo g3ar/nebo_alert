@@ -9,8 +9,10 @@ Two tricks keep the tree short:
 - chains with a single option collapse into one line
   ("<region> > <district> > <community>");
 - in a terminal the tree expands only as deep as fits the screen;
-  deeper branches show a count instead, and browse() lets the user
-  walk down by number.
+  deeper branches show a count instead.
+
+render() draws the tree as text (printed output); picker.py shows the
+same tree as an interactive widget and reuses the helpers here.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -27,10 +29,9 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
-from rich import get_console
 from rich.tree import Tree
 
-from app.search import Match, path
+from app.search import path
 
 FULL = 99  # an expansion depth deeper than any real tree: show it all
 SEP = " \u203a "  # " > " as a single angle quote, between chain levels
@@ -41,8 +42,6 @@ SEP = " \u203a "  # " > " as a single angle quote, between chain levels
 ABC_FIX = {"\u0491": 0x433 + .5, "\u0454": 0x435 + .5,
            "\u0456": 0x438 + .3, "\u0457": 0x438 + .6}
 
-console = get_console()
-
 
 class Node:  # pylint: disable=too-few-public-methods
     # Justification: a plain tree node; the tree is walked by functions.
@@ -52,8 +51,8 @@ class Node:  # pylint: disable=too-few-public-methods
     branch is collapsed.
     """
 
-    def __init__(self, label, parent=None):
-        self.label, self.parent = label, parent
+    def __init__(self, label):
+        self.label = label
         self.kids, self.leaves, self.count = {}, [], 0
 
 
@@ -64,7 +63,7 @@ def build(matches, areas):
         node = root
         node.count += 1
         for aid in path(areas, m.area_id):
-            node = node.kids.setdefault(aid, Node(areas[aid][0], node))
+            node = node.kids.setdefault(aid, Node(areas[aid][0]))
             node.count += 1
         node.leaves.append(m)
     return root
@@ -129,72 +128,21 @@ def leaf_label(m):
             f"{m.lat:.5f} {m.lon:.5f}")
 
 
-def iter_up(node):
-    """node and its ancestors, up to (not including) the root."""
-    while node.parent is not None:
-        yield node
-        node = node.parent
+def render(root, depth):
+    """A Rich tree of the results, expanded depth levels down.
 
-
-def render(node, depth, numbered=None):
-    """A Rich tree of node's subtree, expanded depth levels down.
-
-    Collapsed branches show their match count. If numbered is a list,
-    every visible item gets a number and is appended to it, so that
-    browse() can map the number typed by the user back to the item.
+    Collapsed branches show their match count.
     """
-    def num(item):
-        if numbered is None:
-            return ""
-        numbered.append(item)
-        return f"[cyan]{len(numbered)}[/] "
-
     def add(tree, node, depth):
         for kid in kids_sorted(node):
             label, end = chain(kid)
             if depth > 1:
-                add(tree.add(num(end) + label), end, depth - 1)
+                add(tree.add(label), end, depth - 1)
             else:
-                tree.add(f"{num(end)}{label} [dim]({end.count})[/]")
+                tree.add(f"{label} [dim]({end.count})[/]")
         for m in leaves_sorted(node):
-            tree.add(num(m) + leaf_label(m))
+            tree.add(leaf_label(m))
 
-    # The title is where we are: "Ukraine" at the root, else the path.
-    title = SEP.join(reversed([n.label for n in iter_up(node)]))
-    tree = Tree(title or "[dim]Ukraine[/]", guide_style="dim")
-    add(tree, node, depth)
+    tree = Tree("[dim]Ukraine[/]", guide_style="dim")
+    add(tree, root, depth)
     return tree
-
-
-def browse(root):
-    """Let the user walk the tree until they pick one settlement.
-
-    A number goes down into that branch (or picks that settlement),
-    Enter goes back up, q or Ctrl+D quits. Returns the picked Match,
-    or None if the user quit.
-    """
-    stack = [root]  # the way down, to be able to go back up
-    while True:
-        node = stack[-1]
-        numbered = []
-        # Leave room for the prompt and the title below the tree.
-        tree = render(node, fit_depth(node, console.height - 3), numbered)
-        console.print(tree)
-        try:
-            ans = console.input("[dim]number = go down, Enter = back, "
-                                "q = quit:[/] ").strip()
-        except (EOFError, KeyboardInterrupt):
-            return None
-        if ans == "q":
-            return None
-        if not ans:
-            if len(stack) > 1:
-                stack.pop()
-            continue
-        if not ans.isdigit() or not 1 <= int(ans) <= len(numbered):
-            console.print(f"[red]no item {ans}[/]")
-            continue
-        item = numbered[int(ans) - 1]
-        if isinstance(item, Match):
-            return item
-        stack.append(item)

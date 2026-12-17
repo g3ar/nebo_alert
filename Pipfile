@@ -12,6 +12,7 @@ typer = ">=0.12"
 rich = ">=13"
 requests = ">=2.31"
 osmium = ">=4"
+textual = ">=1"
 
 [dev-packages]
 pylint = "*"

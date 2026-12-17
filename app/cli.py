@@ -26,7 +26,7 @@ import requests
 import typer
 from rich import get_console
 
-from app import db, gazetteer, geo, search, tree
+from app import db, gazetteer, geo, picker, search, tree
 
 app = typer.Typer(no_args_is_help=True, add_completion=False,
                   help="Early warning for fast air threats near one "
@@ -47,18 +47,14 @@ def open_db():
 
 
 def find(conn, query):
-    """Matches for "name, filter, ..."; exits with 1 if none."""
+    """Matches for "name, filter, ..." and the area table."""
     name, *filters = query.split(",")
-    matches, areas = search.search(conn, name, filters)
-    if not matches:
-        console.print(f"[red]not found:[/] {query}")
-        raise typer.Exit(1)
-    return matches, areas
+    return search.search(conn, name, filters)
 
 
-def pick(root):
-    """Interactive choice (tree.browse); quitting exits with 1."""
-    match = tree.browse(root)
+def pick(conn, query):
+    """Interactive choice (picker.pick); quitting exits with 1."""
+    match = picker.pick(conn, query)
     if match is None:
         raise typer.Exit(1)
     return match
@@ -67,25 +63,27 @@ def pick(root):
 def resolve(conn, query):
     """Exactly one settlement for query.
 
-    In a terminal the user picks among several matches; in a script
-    (no terminal) asking is impossible, so print the candidates and
-    exit with 1.
+    In a terminal the user searches and picks when the query does not
+    name exactly one settlement; in a script (no terminal) asking is
+    impossible, so print the candidates and exit with 1.
     """
     matches, areas = find(conn, query)
     if len(matches) == 1:
-        return matches[0], areas
-    root = tree.build(matches, areas)
+        return matches[0]
     if console.is_terminal:
-        console.print(f"[yellow]{query}: {len(matches)} matches, "
-                      "pick one[/]")
-        return pick(root), areas
-    console.print(f"[yellow]ambiguous:[/] {query} ({len(matches)} matches)")
-    console.print(tree.render(root, tree.FULL))
+        return pick(conn, query)
+    if not matches:
+        console.print(f"[red]not found:[/] {query}")
+    else:
+        console.print(f"[yellow]ambiguous:[/] {query} "
+                      f"({len(matches)} matches)")
+        console.print(tree.render(tree.build(matches, areas), tree.FULL))
     raise typer.Exit(1)
 
 
-def show_one(match, areas):
+def show_one(conn, match):
     """Print a single settlement with its full path."""
+    areas = search.load_areas(conn)
     console.print(tree.render(tree.build([match], areas), tree.FULL))
 
 
@@ -113,32 +111,47 @@ def init(keep_map: bool = typer.Option(
 
 
 @app.command()
-def locate(words: list[str] = typer.Argument(..., metavar="NAME",
+def locate(words: list[str] = typer.Argument(None, metavar="[NAME]",
                                              help=NAME_HELP)):
     """Show settlements as a tree: region > district > community.
 
-    In a terminal, branches that do not fit the screen are collapsed
-    and you walk down by number. Piped output is never collapsed.
+    In a terminal a tree that does not fit the screen opens an
+    interactive search (so does no NAME at all): type to narrow it,
+    arrows to walk it, Enter to pick. Piped output is never collapsed.
     """
+    conn = open_db()
     # Words are joined back, so a multi-word name needs no quotes.
-    matches, areas = find(open_db(), " ".join(words))
-    root = tree.build(matches, areas)
-    limit = console.height - 1 if console.is_terminal else None
-    depth = tree.fit_depth(root, limit)
-    if depth == tree.FULL:
-        console.print(tree.render(root, depth))
+    query = " ".join(words or [])
+    if not console.is_terminal:
+        if not query:
+            console.print("[red]NAME is required without a terminal[/]")
+            raise typer.Exit(1)
+        matches, areas = find(conn, query)
+        if not matches:
+            console.print(f"[red]not found:[/] {query}")
+            raise typer.Exit(1)
+        console.print(tree.render(tree.build(matches, areas), tree.FULL))
         return
-    show_one(pick(root), areas)
+    matches, areas = find(conn, query) if query else ([], {})
+    root = tree.build(matches, areas)
+    if matches and tree.fit_depth(root, console.height - 1) == tree.FULL:
+        console.print(tree.render(root, tree.FULL))
+        return
+    show_one(conn, pick(conn, query))
 
 
 @app.command()
 def distance(name1: str = typer.Argument(..., help=NAME_HELP),
              name2: str = typer.Argument(..., help=NAME_HELP)):
-    """Straight-line distance between two settlements, km."""
+    """Straight-line distance between two settlements, km.
+
+    In a terminal a name that matches none or several settlements
+    opens an interactive search to pick one.
+    """
     conn = open_db()
-    a, areas = resolve(conn, name1)
-    b, _ = resolve(conn, name2)
-    show_one(a, areas)
-    show_one(b, areas)
+    a = resolve(conn, name1)
+    b = resolve(conn, name2)
+    show_one(conn, a)
+    show_one(conn, b)
     km = geo.haversine_km(a.lat, a.lon, b.lat, b.lon)
     console.print(f"[bold]{km:.1f} km[/]")

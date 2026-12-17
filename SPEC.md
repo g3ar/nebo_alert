@@ -73,7 +73,7 @@ Not used:
 ## Implementation
 
 - Python 3.10+, third-party packages from PyPI are fine (Typer, Rich,
-  requests, pyosmium).
+  Textual, requests, pyosmium).
 - Environment and dependencies: pipenv. `Pipfile` lists what we need,
   `Pipfile.lock` pins exact versions with hashes; the environment lives
   in `.venv` in the repo root (`PIPENV_VENV_IN_PROJECT=1` in the
@@ -96,7 +96,8 @@ Not used:
   | `osm.py` | reading the OSM extract: settlements and admin areas |
   | `db.py` | the database: location, schema, writing, name form |
   | `search.py` | finding settlements by part of a name |
-  | `tree.py` | the result tree, fitting it to the screen, browsing |
+  | `tree.py` | the result tree, fitting it to the screen |
+  | `picker.py` | interactive search and choice in a terminal |
   | `geo.py` | distances on the Earth's surface |
 
   New stages (threat sources, tracking, alerts) get their own modules
@@ -230,8 +231,8 @@ CREATE TABLE names (
 ### CLI
 
 - `nebo_alert init [--keep-map]` — build the database if it is missing.
-- `nebo_alert locate NAME[, filter, ...]` — matches as a tree: region ›
-  district › community › settlement, with coordinates.
+- `nebo_alert locate [NAME[, filter, ...]]` — matches as a tree: region
+  › district › community › settlement, with coordinates.
 - `nebo_alert distance NAME1 NAME2` — straight-line distance, km.
 
 Rules:
@@ -241,15 +242,26 @@ Rules:
   `distance` names with spaces go in quotes.
 - Chains with a single option collapse into one line: "Кіровоградська
   область › Кропивницький район".
-- In a terminal the tree expands while it fits the window height;
-  deeper branches collapse into a count: "Херсонська область (9)". If
-  anything is collapsed, it turns interactive: a number goes down into
-  a branch or picks a settlement, Enter goes up a level, q quits.
+- In a terminal a tree that fits the window height is just printed.
+  Otherwise, and when NAME is missing or matches nothing, an
+  interactive search opens, in the spirit of mc: a search field on top
+  ("name, filter, ..." as on the command line), the tree below,
+  rebuilt on every keystroke.
+  - The tree opens as deep as fits the window; deeper branches show a
+    count: "Херсонська область (9)".
+  - ↑↓ move, → opens a branch (or steps into it), ← closes it (or
+    steps to its parent), Enter opens a branch or picks a settlement;
+    Esc or Ctrl+C quits with code 1.
+  - Typing in the tree goes to the search field; ↓ goes from the field
+    to the tree and ↑ from the top of the tree back; Enter in the field
+    picks the only match.
+  - The picked settlement is printed with its full path.
 - Without a terminal (pipe, file) the tree is printed in full, without
-  collapsing or questions.
-- `distance` needs exactly one settlement per name: in a terminal it
-  asks; without a terminal it prints the candidate tree and exits
-  with code 1.
+  collapsing or questions; `locate` then requires NAME.
+- `distance` needs exactly one settlement per name: in a terminal a
+  name with no or several matches opens the interactive search;
+  without a terminal it prints the candidate tree and exits with
+  code 1.
 - `init` reports what it built, by level, naming the exceptions when
   there are few of them, e.g. "region only, no district: 4 Київ,
   Прип’ять, Севастополь, Чорнобиль". A line for unknown codes appears

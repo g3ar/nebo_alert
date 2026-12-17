@@ -66,12 +66,14 @@ and use `./nebo_alert.py COMMAND`.
 | Command | What it does |
 |---|---|
 | `nebo_alert init [--keep-map]` | Build the database if it is missing. `--keep-map` keeps the map, so the next init skips the download. |
-| `nebo_alert locate NAME[, filter, ...]` | Settlements whose name contains `NAME`, as a tree with coordinates. Filters narrow by region, district or community name. |
+| `nebo_alert locate [NAME[, filter, ...]]` | Settlements whose name contains `NAME`, as a tree with coordinates. Filters narrow by region, district or community name. |
 | `nebo_alert distance NAME1 NAME2` | Straight-line distance in km. Quote names with spaces. |
 
-In a terminal, a tree that does not fit the screen is collapsed and you
-walk down by number (Enter goes back, `q` quits). Piped output is
-always printed in full.
+In a terminal, when the tree does not fit the screen (or `locate` is
+run without a name), an interactive search opens: type to narrow the
+tree, arrows to walk it (→ opens, ← closes), Enter to pick, Esc to
+quit. `distance` opens it for a name that is ambiguous. Piped output
+is always printed in full.
 
 ## Data
 

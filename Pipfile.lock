@@ -1,7 +1,7 @@
 {
     "_meta": {
         "hash": {
-            "sha256": "17df250783e7376bf9ced3b6459379116ec66aafa7ea406221fd191b5e3f4ae3"
+            "sha256": "2bd686fd31c5bda1e5afdda7a0ceaf04f6277688de5caa8f8c4aaae5d2c1eaab"
         },
         "pipfile-spec": 6,
         "requires": {},
@@ -224,13 +224,32 @@
             "markers": "python_version >= '3.10'",
             "version": "==3.22"
         },
+        "linkify-it-py": {
+            "hashes": [
+                "sha256:76dbb86d1bc02155169817394dd69a10ea62629f60be8b95070b706c6f36173e",
+                "sha256:ad74eb256c2a9512b08a6996607ab18f572a77b0b1b8ca89a39325be6d2a7be7"
+            ],
+            "markers": "python_version >= '3.10'",
+            "version": "==2.2.1"
+        },
         "markdown-it-py": {
+            "extras": [
+                "linkify"
+            ],
             "hashes": [
                 "sha256:54aabf22be5c222fb6267aa11bed4c616658c7cee1ba0dc9bd87a1e3258395ad",
                 "sha256:fd3818d620986c906b06e15cd8d2013a55fe58c948ce1fe6f2ebf926145a0503"
             ],
             "markers": "python_version >= '3.10'",
             "version": "==4.4.0"
+        },
+        "mdit-py-plugins": {
+            "hashes": [
+                "sha256:7a6e8cfb7e01906ea60ac6d81b2375090a06e32484fcf2f6aa55dd56b00c3c26",
+                "sha256:f8a0ef23a46fd7f647512f9df77b66aefeabd9909ac0fa384ccfa5619c06f31d"
+            ],
+            "markers": "python_version >= '3.10'",
+            "version": "==0.8.0"
         },
         "mdurl": {
             "hashes": [
@@ -301,6 +320,14 @@
             "index": "pypi",
             "markers": "python_version >= '3.9'",
             "version": "==4.4.0"
+        },
+        "platformdirs": {
+            "hashes": [
+                "sha256:0240841bd188c9faa801d410c660650f3996f9e88c630ac94a3e7d9649f0b630",
+                "sha256:37a065fca59e22cfaa8774a1782e1583323c7675f6c2561f69a015d6669f6251"
+            ],
+            "markers": "python_version >= '3.11'",
+            "version": "==4.15.1"
         },
         "pydantic": {
             "hashes": [
@@ -489,6 +516,15 @@
             ],
             "markers": "python_version >= '3.7'",
             "version": "==1.5.4"
+        },
+        "textual": {
+            "hashes": [
+                "sha256:267375fd402dc8d981457212efa71f0e3365fd17bba144ba9bb3ed7563cb374a",
+                "sha256:3f106a9fbc73e39dd266c9712432087de78a6d644084c7c241d6a25c3169115b"
+            ],
+            "index": "pypi",
+            "markers": "python_version >= '3.9' and python_version < '4.0'",
+            "version": "==8.2.8"
         },
         "typer": {
             "hashes": [
