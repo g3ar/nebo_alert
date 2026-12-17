@@ -43,13 +43,17 @@ def test_row_style():
 
 
 def test_course_and_speed_cells():
-    """A threat passing near says how near; with a heading alone the
-    speed is the typical one, and with no heading there is none."""
+    """A threat passing near says how near and when; with a heading
+    alone the speed is the typical one, and with no heading there is
+    none."""
     m = motion.Motion(0, 150, None, 220, "near", None, None, 3000)
     t = view.Seen(1, m, "drone", 60, 60, 50.0, 30.0, None)
     assert view.course(t) == "\u2199 96 km off"
     assert view.speed(t) == "\u2248185 km/h"
+    # Passing near: when it passes closest, but no red for it.
+    assert view.eta(t) == "~49m" and view.row_style(t) == "bold"
     assert view.course(t._replace(age=3000)) == "\u2199 passed"
+    assert view.eta(t._replace(age=3000)) == "-"
     still = t._replace(motion=m.__class__(0, 150, None, None, None,
                                           None, None))
     assert view.course(still) == "?" and view.speed(still) == "-"
@@ -113,7 +117,8 @@ def test_ago_and_eta():
     """Short ages, and the eta cell: "now" when there, "-" never."""
     assert [view.ago(s) for s in (-3, 40, 360, 7300)] == \
         ["0s", "40s", "6m", "2h"]
-    assert [view.eta(s) for s in (None, 0, 240)] == ["-", "now", "4m"]
+    assert [view.eta(seen(1, s)) for s in (None, 0, 240)] == \
+        ["-", "now", "4m"]
 
 
 def test_footer():

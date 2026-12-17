@@ -284,7 +284,9 @@ to the terminal's size:
   the type, when the threat has a heading but no measured speed (the
   eta counts with it); "-" when neither;
 - eta: the time left until it comes within those 10 km, "now" when it
-  is there, "-" when it won't. It counts from the threat's latest
+  is there; "~15m" until it passes closest when it only passes near
+  (the course says how near: "← 23 km off"), for the picture only —
+  no red row, no beep; "-" otherwise. It counts from the threat's latest
   observation minus that observation's age, so the sources' lag is
   already spent from it. The speed is the measured one, or with a
   heading alone the typical one of the type (drones 185 km/h, jet

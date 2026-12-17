@@ -186,11 +186,17 @@ def row_style(t):
     return None
 
 
-def eta(seconds):
-    """Time left until a threat reaches home: "4m", "now", "-"."""
-    if seconds is None:
-        return "-"
-    return "now" if seconds == 0 else ago(seconds)
+def eta(t):
+    """The eta cell of a Seen threat: time left until it reaches home,
+    "4m" or "now"; "~15m" until it passes closest when it only passes
+    near (its course says how near), for the picture only: no red, no
+    beep; "-" when neither."""
+    if t.eta is not None:
+        return "now" if t.eta == 0 else ago(t.eta)
+    m = t.motion
+    if motion.course_now(m, t.age) == "near" and m.closest is not None:
+        return f"~{ago(m.closest - t.age)}"
+    return "-"
 
 
 def speed(t):
@@ -208,7 +214,7 @@ def speed(t):
 
 def row(t):
     """The table cells of a Seen threat, but its location."""
-    return (f"{t.motion.distance:.0f} km", t.type, course(t), eta(t.eta),
+    return (f"{t.motion.distance:.0f} km", t.type, course(t), eta(t),
             speed(t))
 
 
