@@ -2,6 +2,8 @@
 # Built locally by `nebo_alert init`; anyone can rebuild it from OSM.
 nebo_alert.db
 nebo_alert.db.tmp
+# SQLite's rollback journal, there while watch writes
+nebo_alert.db-journal
 # The OSM map (~850 MB): downloaded by init, kept only with --keep-map
 *.osm.pbf
 # ... but the 30 KB piece of it the tests read is committed
