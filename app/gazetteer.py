@@ -3,7 +3,8 @@
 1. Ask Geofabrik which dated map file is the latest (net.resolve).
 2. Download it next to the database, resuming a partial file
    (net.download).
-3. Read settlements and admin areas from it in one pass (osm.read_pbf).
+3. Read settlements, admin areas and their centres from it in one
+   pass (osm.read_pbf).
 4. Write the database (db.write).
 5. Delete the map (unless --keep-map) and print a short report.
 
@@ -57,6 +58,21 @@ def names_if_few(names):
     return ", ".join(names) if len(names) <= LIST_MAX else ""
 
 
+def report_centres(areas, centres):
+    """Print how many areas of each level have a centre, naming the few
+    that don't: a sudden gap means the map changed, not the code.
+    """
+    parts, missing = [], []
+    for n, label in ((4, "regions"), (6, "districts"),
+                     (9, "communities")):
+        keys = [k for k in areas if len(k) == n]
+        have = sum(1 for k in keys if k in centres)
+        parts.append(f"{have}/{len(keys)} {label}")
+        missing += [areas[k] for k in keys if k not in centres]
+    console.print(f"  centres: {', '.join(parts)}  "
+                  f"{names_if_few(missing)}".rstrip())
+
+
 def report(areas, by_level, skipped):
     """Print what was built, by level, naming the few exceptions.
 
@@ -107,12 +123,17 @@ def build(db_path, keep_map=False):
     remove_old_maps(here, pbf)
     net.download(url, pbf, size)
     try:
-        areas, places, skipped = osm.read_pbf(pbf)
-        by_level = db.write(db_path, areas, places)
+        m = osm.read_pbf(pbf)
+        by_level = db.write(db_path, m.areas, m.places, m.centres)
     finally:
         if keep_map:
             console.print(f"  map kept: {pbf}")
         else:
             os.remove(pbf)
-    report(areas, by_level, skipped)
+    report(m.areas, by_level, m.skipped)
+    report_centres(m.areas, m.centres)
+    if m.rescued:
+        console.print(f"  kept without admin code, as area centres: "
+                      f"{len(m.rescued)}  {names_if_few(m.rescued)}"
+                      .rstrip())
     console.print(f"[green]done in {time.time() - t0:.0f}s[/]: {db_path}")

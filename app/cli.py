@@ -1,4 +1,4 @@
-"""The `nebo_alert` command line: init, locate, distance.
+"""The `nebo_alert` command line: init, locate, distance, watch.
 
 Only argument handling and output live here; the work is done by the
 other modules. Typer turns the functions below into subcommands, their
@@ -26,7 +26,8 @@ import requests
 import typer
 from rich import get_console
 
-from app import db, gazetteer, geo, picker, search, tree
+# watch is aliased: the command function below has the same name.
+from app import db, gazetteer, geo, picker, search, tree, watch as watching
 
 app = typer.Typer(no_args_is_help=True, add_completion=False,
                   help="Early warning for fast air threats near one "
@@ -155,3 +156,23 @@ def distance(name1: str = typer.Argument(..., help=NAME_HELP),
     show_one(conn, b)
     km = geo.haversine_km(a.lat, a.lon, b.lat, b.lon)
     console.print(f"[bold]{km:.1f} km[/]")
+
+
+@app.command()
+def watch(words: list[str] = typer.Argument(None, metavar="[NAME]",
+                                            help=NAME_HELP)):
+    """Watch the threat sources for the settlement to protect.
+
+    The settlement is picked as in locate: a name that matches none or
+    several opens the interactive search (so does no NAME at all).
+    Runs until Ctrl+C, storing the threat points as they arrive.
+    """
+    conn = open_db()
+    query = " ".join(words or [])
+    if not query and not console.is_terminal:
+        console.print("[red]NAME is required without a terminal[/]")
+        raise typer.Exit(1)
+    home = resolve(conn, query) if query else pick(conn, query)
+    show_one(conn, home)
+    conn.close()
+    watching.run(db.DB_PATH)

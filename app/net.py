@@ -35,8 +35,7 @@ from app import __version__
 
 # Public servers (OSM ones in particular) ask clients to identify
 # themselves; some refuse requests without a User-Agent.
-UA = {"User-Agent": f"nebo_alert/{__version__} "
-                    "(personal script, one-time import)"}
+UA = {"User-Agent": f"nebo_alert/{__version__} (personal script)"}
 MAX_WAIT = 128  # the longest pause between retries, s
 CHUNK = 1 << 20  # download in 1 MB pieces: progress moves, memory stays low
 
@@ -70,6 +69,20 @@ def with_retries(what, fn, progress=lambda: 0):
                           f"retry in {wait}s[/]")
             time.sleep(wait)
             wait *= 2
+
+
+def get_json(url):
+    """GET url and decode its JSON, with retries.
+
+    A bad status or a body that isn't JSON counts as a network error
+    too (requests' JSONDecodeError is a RequestException): a server
+    that is restarting often answers with an HTML error page.
+    """
+    def get():
+        r = requests.get(url, headers=UA, timeout=30)
+        r.raise_for_status()
+        return r.json()
+    return with_retries(url.split("/")[2], get)
 
 
 def resolve(url):

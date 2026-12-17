@@ -4,6 +4,10 @@ The database is built once by `nebo_alert init` and never updated in
 place: to refresh it, delete the file and run init again (SPEC.md).
 That is why there are no migrations or update dates here.
 
+One database holds everything, in separate tables: the gazetteer
+(areas, settlements, names), written once by init, and the live
+threat points (points), which watching adds and prunes as it runs.
+
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
 This program is free software: you can redistribute it and/or modify
@@ -30,8 +34,10 @@ SCHEMA = """
 CREATE TABLE areas (
     id        INTEGER PRIMARY KEY,
     name      TEXT NOT NULL,
-    parent_id INTEGER       -- NULL = region; district -> region;
+    parent_id INTEGER,      -- NULL = region; district -> region;
                             -- community -> district
+    center_id INTEGER       -- settlement that is the area's centre;
+                            -- NULL if the map names none
 );
 CREATE TABLE settlements (
     id        INTEGER PRIMARY KEY,
@@ -45,6 +51,17 @@ CREATE TABLE settlements (
 CREATE TABLE names (
     name          TEXT NOT NULL,  -- normalized: official, old, variants
     settlement_id INTEGER NOT NULL
+);
+CREATE TABLE points (
+    source      TEXT NOT NULL,     -- where the point came from
+    target      TEXT NOT NULL,     -- the source's id of the target
+    type        TEXT NOT NULL,     -- jet_drone, piston_drone, drone,
+                                   -- cruise, ballistic, bomb, unknown
+    observed_at INTEGER NOT NULL,  -- unix time the target was there
+    received_at INTEGER NOT NULL,  -- unix time we got it: data age
+    lat         REAL NOT NULL,
+    lon         REAL NOT NULL,
+    heading     REAL               -- degrees; NULL if not given
 );
 """
 
@@ -67,9 +84,65 @@ def norm_name(s):
                     .split())
 
 
+# A target's points are kept for a day after its last point: enough to
+# look back at an attack, small enough to never need an index.
+KEEP_S = 24 * 3600
+
+
 def connect(path=DB_PATH):
-    """Open the database (it must exist: see cli.open_db)."""
-    return sqlite3.connect(path)
+    """Open the database (it must exist: see cli.open_db).
+
+    Every source is polled in its own thread with its own connection;
+    the timeout lets one wait for the other's write instead of failing
+    with "database is locked".
+    """
+    return sqlite3.connect(path, timeout=30)
+
+
+def area_centres(db):
+    """Normalized region name -> (lat, lon) of its centre.
+
+    Sources name a region when they have no point ("a missile at Odesa
+    region"); such a signal is placed at the region's centre. Only
+    regions: district and community names repeat across the country.
+    """
+    rows = db.execute(
+        "SELECT a.name, s.lat, s.lon FROM areas a "
+        "JOIN settlements s ON s.id = a.center_id "
+        "WHERE a.parent_id IS NULL")
+    return {norm_name(name): (lat, lon) for name, lat, lon in rows}
+
+
+def add_points(db, source, points, received_at):
+    """Store the points not stored yet; returns how many were new.
+
+    Sources repeat their whole picture on every poll, so a point
+    already stored (same source, target and time) is skipped.
+    """
+    new = 0
+    for p in points:
+        cur = db.execute(
+            "INSERT INTO points(source, target, type, observed_at, "
+            "received_at, lat, lon, heading) "
+            "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS ("
+            "SELECT 1 FROM points WHERE source = ? AND target = ? "
+            "AND observed_at = ?)",
+            (source, p.target, p.type, p.observed_at, received_at,
+             p.lat, p.lon, p.heading, source, p.target, p.observed_at))
+        new += cur.rowcount
+    db.commit()
+    return new
+
+
+def prune_points(db, now):
+    """Delete the targets last seen more than KEEP_S ago, all their
+    points at once; returns the number of points deleted."""
+    cur = db.execute(
+        "DELETE FROM points WHERE (source, target) IN ("
+        "SELECT source, target FROM points GROUP BY source, target "
+        "HAVING MAX(observed_at) < ?)", (now - KEEP_S,))
+    db.commit()
+    return cur.rowcount
 
 
 def insert_areas(db, areas):
@@ -89,8 +162,37 @@ def insert_areas(db, areas):
     return area_id
 
 
-def write(db_path, areas, places):
+def insert_settlements(db, area_id, places):
+    """Insert settlements and their names under their deepest area.
+
+    Returns (by_level, row_of): by_level as write() returns it, row_of
+    maps an admin code to the settlement's row id.
+    """
+    by_level = {9: [], 6: [], 4: [], None: []}
+    row_of = {}  # admin code -> settlement row id, to link the centres
+    for name, type_, lat, lon, code, names in places:
+        # Attach to the deepest level that exists in the map: most
+        # settlements get a community; Crimea has no communities mapped,
+        # Kyiv and Sevastopol have no district.
+        n = next((n for n in (9, 6, 4) if code[:n] in area_id), None)
+        by_level[n].append((name, code))
+        if n is None:
+            continue
+        cur = db.execute(
+            "INSERT INTO settlements(name, type, area_id, lat, lon) "
+            "VALUES(?, ?, ?, ?, ?)",
+            (name, type_, area_id[code[:n]], lat, lon))
+        row_of[code] = cur.lastrowid
+        db.executemany(
+            "INSERT INTO names(name, settlement_id) VALUES(?, ?)",
+            [(v, cur.lastrowid) for v in {norm_name(x) for x in names}])
+    return by_level, row_of
+
+
+def write(db_path, areas, places, centres):
     """Write a new database from osm.read_pbf() output.
+
+    centres maps an area's code prefix to its centre's admin code.
 
     The file is built under a temporary name and renamed at the end: a
     crash or Ctrl+C halfway leaves no half-built database that the next
@@ -107,23 +209,11 @@ def write(db_path, areas, places):
     db.executescript(SCHEMA)
     area_id = insert_areas(db, areas)
 
-    by_level = {9: [], 6: [], 4: [], None: []}
-    for name, type_, lat, lon, code, names in places:
-        # Attach to the deepest level that exists in the map: most
-        # settlements get a community; Crimea has no communities mapped,
-        # Kyiv and Sevastopol have no district.
-        n = next((n for n in (9, 6, 4) if code[:n] in area_id), None)
-        by_level[n].append((name, code))
-        if n is None:
-            continue
-        cur = db.execute(
-            "INSERT INTO settlements(name, type, area_id, lat, lon) "
-            "VALUES(?, ?, ?, ?, ?)",
-            (name, type_, area_id[code[:n]], lat, lon))
-        db.executemany(
-            "INSERT INTO names(name, settlement_id) VALUES(?, ?)",
-            [(v, cur.lastrowid) for v in {norm_name(x) for x in names}])
-
+    by_level, row_of = insert_settlements(db, area_id, places)
+    db.executemany("UPDATE areas SET center_id = ? WHERE id = ?",
+                   [(row_of[code], area_id[key])
+                    for key, code in centres.items()
+                    if key in area_id and code in row_of])
     db.commit()
     db.close()
     os.replace(tmp, db_path)  # atomic on the same filesystem

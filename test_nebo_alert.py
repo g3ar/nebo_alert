@@ -3,7 +3,9 @@
 They cover what exists so far, the gazetteer: building the database,
 search, the result tree, the command line and the interactive picker,
 plus the shared helpers (distances, name normalization, retries).
-Tracking and alerts get their tests when they are built.
+Polling the threat sources is tested on small responses shaped like
+the real ones, with the network replaced; tracking and alerts get
+their tests when they are built.
 
 The tests never touch the real database or the network: a tiny
 database is written by db.write() itself into a temporary directory.
@@ -35,7 +37,8 @@ import requests
 from rich.console import Console
 from typer.testing import CliRunner
 
-from app import cli, db, geo, net, picker, search, tree
+from app import cli, db, geo, net, osm, picker, search, tree, watch
+from app.sources import Mapa, Neptun, Point
 
 # Admin code prefix -> name, as osm.read_pbf() returns them: two
 # regions, two districts of the first, two communities of its north.
@@ -63,12 +66,21 @@ PLACES = [
     ("Ghost", "hamlet", 0.0, 0.0, "UA9900000001", ["Ghost"]),
 ]
 
+# Area code prefix -> admin code of its centre, as osm.read_pbf()
+# returns them; the last one points at the unknown code, which is not
+# written, so that community stays without a centre.
+CENTRES = {
+    "UA01": "UA0102001001",
+    "UA0102001": "UA0102001002",
+    "UA0102003": "UA9900000001",
+}
+
 
 @pytest.fixture(name="db_path")
 def fixture_db_path(tmp_path):
     """A small database written by db.write(); returns its path."""
     path = str(tmp_path / "nebo_alert.db")
-    db.write(path, AREAS, PLACES)
+    db.write(path, AREAS, PLACES, CENTRES)
     return path
 
 
@@ -146,7 +158,7 @@ def test_retries_restart_after_progress(monkeypatch):
 
 def test_write_links_to_deepest_level(tmp_path):
     """Community if known, else district, else region; unknown skipped."""
-    by_level = db.write(str(tmp_path / "x.db"), AREAS, PLACES)
+    by_level = db.write(str(tmp_path / "x.db"), AREAS, PLACES, {})
     assert {n: len(v) for n, v in by_level.items()} == \
         {9: 3, 6: 1, 4: 1, None: 1}
     assert by_level[None] == [("Ghost", "UA9900000001")]
@@ -159,6 +171,55 @@ def test_area_tree(conn):
     assert by_name["Alpha region"] is None
     assert areas[by_name["North district"]][0] == "Alpha region"
     assert areas[by_name["Oak community"]][0] == "North district"
+
+
+def test_area_centres(conn):
+    """centre_id points at the centre settlement, NULL if unknown."""
+    rows = dict(conn.execute(
+        "SELECT a.name, s.name FROM areas a "
+        "LEFT JOIN settlements s ON s.id = a.center_id"))
+    assert rows["Alpha region"] == "Mykolaivka"
+    assert rows["Oak community"] == "Krasnyi Lyman"
+    assert rows["Elm community"] is None
+    assert rows["Beta region"] is None
+
+
+# A tiny map in OPL, the text form of OSM data that pyosmium reads like
+# a .pbf. Node 1 has a code; node 2 has none but is the centre of a
+# district and of its region, so it is kept and goes to the district;
+# node 3 has no code and is nobody's centre, so it is skipped. Spaces
+# in tag values are written as %20%; a backslash at the end of a line
+# joins it with the next one, as OPL wants one object per line.
+OPL = """\
+n1 v1 x30.0 y50.0 Tplace=town,name=Oakton,katotth=UA0102001001
+n2 v1 x31.0 y51.0 Tplace=city,name=Capital
+n3 v1 x32.0 y52.0 Tplace=village,name=Nowhere
+r1 v1 Mn2@admin_centre Tboundary=administrative,admin_level=4,\
+katotth=UA01000000000000011,name=Alpha%20%region
+r2 v1 Mn2@admin_centre Tboundary=administrative,admin_level=6,\
+katotth=UA01020000000000022,name=North%20%district
+r3 v1 Mn1@admin_centre Tboundary=administrative,admin_level=7,\
+katotth=UA01020010000000033,name=Oak%20%community
+"""
+
+
+def test_read_pbf_centres(tmp_path):
+    """Centres are found; a code-less centre is kept in the deepest
+    area it is the centre of; other code-less settlements are skipped.
+    """
+    path = tmp_path / "tiny.opl"
+    path.write_text(OPL)
+    m = osm.read_pbf(str(path))
+    assert m.areas == {"UA01": "Alpha region", "UA0102": "North district",
+                       "UA0102001": "Oak community"}
+    assert m.rescued == ["Capital"]
+    assert m.skipped == {"no_code": 1, "dup_code": 0}
+    assert m.centres == {"UA01": "UA01020000000000022",
+                         "UA0102": "UA01020000000000022",
+                         "UA0102001": "UA0102001001"}
+    by_level = db.write(str(tmp_path / "x.db"), m.areas, m.places,
+                        m.centres)
+    assert by_level[6] == [("Capital", "UA01020000000000022")]
 
 
 # --- search -------------------------------------------------------------
@@ -313,3 +374,129 @@ def test_picker_walk_tree(conn):
 def test_picker_escape(conn):
     """Esc quits without a choice."""
     assert drive(conn, "mykol", "escape") is None
+
+
+# --- threat sources and watching ----------------------------------------
+
+# Shaped like NEPTUN's /api/v1/threats: a drone with a trail, a
+# region-only missile (no point: placed at the region's centre), a
+# region-only one for a region we don't know (dropped), a resolved
+# threat, a reconnaissance drone (not watched) and an unknown type.
+NEPTUN = {"threats": [
+    {"id": "trk_1", "type": "uav", "status": "active",
+     "lat": 50.2, "lon": 30.2, "heading": 90.0,
+     "updatedAt": "2026-12-17T04:00:20Z",
+     "trail": [{"lat": 50.0, "lon": 30.0, "t": "2026-12-17T04:00:00Z"},
+               {"lat": 50.1, "lon": 30.1, "t": "2026-12-17T04:00:10Z"}]},
+    {"id": "trk_2", "type": "missile", "status": "active",
+     "areaOnly": True, "region": "Alpha  Region", "lat": 1, "lon": 1,
+     "updatedAt": "2026-12-17T04:00:00Z"},
+    {"id": "trk_3", "type": "missile", "status": "active",
+     "areaOnly": True, "region": "Nowhere", "lat": 1, "lon": 1,
+     "updatedAt": "2026-12-17T04:00:00Z"},
+    {"id": "trk_4", "type": "uav", "status": "resolved", "lat": 1,
+     "lon": 1, "updatedAt": "2026-12-17T04:00:00Z"},
+    {"id": "trk_5", "type": "recon", "status": "active", "lat": 1,
+     "lon": 1, "updatedAt": "2026-12-17T04:00:00Z"},
+    {"id": "trk_6", "type": "laser", "status": "active", "lat": 1,
+     "lon": 1, "updatedAt": "2026-12-17T04:00:00Z"},
+]}
+T0 = 1797480000  # 2026-12-17T04:00:00Z
+
+# Shaped like mapa.ua's /api/v1/current: an active jet drone, a lost
+# one and an FPV drone (not watched).
+MAPA = {"objects": [
+    {"id": 7, "kind": "drone_jet", "status": "active", "lat": 49.0,
+     "lon": 36.0, "heading": 200, "last_seen": T0,
+     "trail": [[35.0, 50.0, T0 - 60], [36.0, 49.0, T0]]},
+    {"id": 8, "kind": "drone_jet", "status": "lost", "lat": 1, "lon": 1,
+     "heading": 0, "last_seen": T0},
+    {"id": 9, "kind": "drone_fpv", "status": "active", "lat": 1,
+     "lon": 1, "heading": 0, "last_seen": T0},
+]}
+
+
+def test_region_centres(conn):
+    """Regions with a known centre, by normalized name."""
+    assert db.area_centres(conn) == {"alpha region": (50.0, 30.0)}
+
+
+def test_parse_neptun(conn):
+    """Trail and current position; region-only at the centre; the
+    rest dropped; unknown types reported."""
+    source = Neptun(db.area_centres(conn))
+    assert source.parse(NEPTUN) == [
+        Point("trk_1", "drone", T0, 50.0, 30.0, None),
+        Point("trk_1", "drone", T0 + 10, 50.1, 30.1, None),
+        Point("trk_1", "drone", T0 + 20, 50.2, 30.2, 90.0),
+        Point("trk_2", "cruise", T0, 50.0, 30.0, None),
+        Point("trk_6", "unknown", T0, 1, 1, None),
+    ]
+    assert source.warned == {"laser"}
+
+
+def test_parse_mapa():
+    """Only active watched targets, only the current position."""
+    source = Mapa({})
+    assert source.parse(MAPA) == [Point("7", "jet_drone", T0, 49.0, 36.0,
+                                        200)]
+    assert source.warned == set()
+
+
+def test_add_points_skips_repeats(conn):
+    """A source repeats its picture: the same point is stored once."""
+    points = Mapa({}).parse(MAPA)
+    assert db.add_points(conn, "mapa", points, T0 + 5) == 1
+    assert db.add_points(conn, "mapa", points, T0 + 35) == 0
+    assert db.add_points(conn, "other", points, T0 + 35) == 1
+    assert conn.execute("SELECT received_at FROM points "
+                        "WHERE source = 'mapa'").fetchall() == [(T0 + 5,)]
+
+
+def test_prune_points_by_target(conn):
+    """A target goes a day after its last point, all points at once."""
+    old = [Point("a", "drone", T0 + i, 50, 30, None) for i in range(3)]
+    db.add_points(conn, "s", old, T0)
+    db.add_points(conn, "s", [Point("b", "drone", T0 + db.KEEP_S, 50, 30,
+                                    None)], T0)
+    assert db.prune_points(conn, T0 + 2 + db.KEEP_S) == 0
+    assert db.prune_points(conn, T0 + 3 + db.KEEP_S) == 3
+    assert conn.execute("SELECT target FROM points").fetchall() == [("b",)]
+
+
+def test_round_once(conn, monkeypatch):
+    """One round stores new points, then has nothing to say."""
+    monkeypatch.setattr(net, "get_json", lambda url: NEPTUN)
+    source = Neptun(db.area_centres(conn))
+    line = watch.round_once(conn, source)
+    assert line.endswith("neptun.in.ua: 3 targets, 5 new points")
+    assert watch.round_once(conn, source) is None
+
+
+def test_poll_survives_errors(conn, db_path, monkeypatch):
+    """A dead source or a garbled answer doesn't stop the thread."""
+    garbled = {"threats": [{"type": "uav", "status": "active"}]}  # no id
+    answers = iter([requests.ConnectionError("down"), garbled, NEPTUN])
+    stop = watch.threading.Event()
+
+    def get_json(_url):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        if answer is NEPTUN:
+            stop.set()  # the third round is the last
+        return answer
+    monkeypatch.setattr(net, "get_json", get_json)
+    monkeypatch.setattr(watch, "INTERVAL_S", 0)
+    watch.poll(Neptun, db_path, stop)
+    assert conn.execute("SELECT COUNT(*) FROM points").fetchone() == (5,)
+
+
+def test_cli_watch(run, monkeypatch):
+    """watch resolves the settlement, then starts polling."""
+    started = []
+    monkeypatch.setattr(cli.watching, "run", started.append)
+    result = run("watch", "lyman", ",", "south")
+    assert result.exit_code == 0 and "Lyman" in result.output
+    assert started == [db.DB_PATH]
+    assert run("watch").exit_code == 1  # no terminal: NAME is required
