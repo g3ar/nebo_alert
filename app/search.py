@@ -2,8 +2,9 @@
 
 Search is a plain substring match over every stored name variant: a
 three-letter query finds every settlement with those letters anywhere
-in any of its names. A full scan of ~33 k short strings takes
-milliseconds, so there is no index and no fancy matching to maintain.
+in any of its names. A full scan of ~1.6 k short strings (cities and
+towns, with their old names) takes milliseconds, so there is no index
+and no fancy matching to maintain.
 
 Nearest names where a threat is now ("12 km NE of Широке"). It runs
 for every threat on every redraw of the watch screen, so it keeps the
@@ -98,7 +99,14 @@ def search(db, query, filters=()):
 
 
 class Nearest:
-    """The settlement nearest to a point, from an in-memory grid."""
+    """Answers "which settlement is nearest to this point?" fast enough
+    to ask it for every threat on every redraw.
+
+    All settlements are kept in memory, sorted into grid cells of
+    CELL_DEG; a lookup reads only the cells around the point, ring by
+    ring outwards, instead of the whole country. It also knows the
+    areas, to say where a settlement is (label).
+    """
     CELL_DEG = 0.2   # grid cell: ~22 km north-south, ~14 km east-west
     MAX_RING = 10    # look up to ~2 degrees away (launch areas abroad)
 

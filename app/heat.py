@@ -2,7 +2,8 @@
 
 `nebo_alert heatmap` polls the sources for a few minutes (the same
 pollers and writer as watch, into the same database), then gives
-each threat seen in the last minutes to the one city nearest to its
+each threat reported in the last minutes (the same ones the watch
+screen shows) to the one city nearest to its
 latest position: a threat circling over a city counts for that city,
 not for every city within reach. The cities are ranked by how many
 threats they got, and the top ones are printed as a table.
@@ -45,14 +46,17 @@ REDRAW_S = 5        # the top so far is recounted this often
 
 
 class Hot(NamedTuple):
-    """A city as the heatmap sees it."""
+    """One row of the heatmap: a city and the threats given to it."""
     city: search.Match
     threats: int    # threats nearer to it than to any other city
     km: float       # how far they are from it, on average
 
 
 def cities(conn):
-    """Every settlement tagged city, as search.Match."""
+    """Every settlement tagged city in OSM (a few dozen: regional
+    centres and the biggest cities), as search.Match: the candidates a
+    threat can be given to. Towns would split one area's threats
+    between a dozen places, and none would stand out."""
     return [search.Match(*row, None) for row in conn.execute(
         "SELECT id, name, type, lat, lon, area_id FROM settlements "
         "WHERE type = 'city'")]

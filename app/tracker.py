@@ -15,6 +15,11 @@ One tracker runs in one thread (watch.py feeds it from a queue): if
 two sources matched threats in parallel, both could create a threat
 for the same drone at the same moment.
 
+A source sending again the very spot it gave last time (NEPTUN does
+it for minutes, up to hours) adds no observation: it only says the
+threat is still reported, so only its last_seen moves on. Stored,
+each repeat would make an old position look fresh.
+
 The rules and thresholds are SPEC.md's starting values ("Checking and
 matching"), to be tuned on real data.
 
@@ -66,13 +71,18 @@ def compatible(a, b):
 
 
 def refine(old, new):
-    """The threat's type after a source reported new."""
+    """The threat's type, old, after a source called it new: the more
+    specific one wins (NEPTUN's "drone" and mapa.ua's "jet_drone" make
+    a jet_drone), and a vaguer report never spoils a known type."""
     return new if RANK.get(new, 2) > RANK.get(old, 2) else old
 
 
 @dataclass
 class Threat:
-    """What the tracker keeps in memory about one of our threats."""
+    """What the tracker keeps in memory about one of our threats: just
+    enough to check a new observation against it (the jump check) and
+    to match another source's new id to it. The database has the rest.
+    """
     type: str
     last: tuple                # (observed_at, lat, lon, heading) of
                                # its latest stored observation
@@ -86,7 +96,15 @@ class Threat:
 
 
 class Tracker:
-    """Checks observations, attaches them to our threats, writes them."""
+    """The gate between the sources and the database.
+
+    For each observation it decides: garbage (rejected and counted),
+    a repeat (skipped), or news, and then which of our threats it
+    belongs to: the one its source id was linked to, an active threat
+    another source reports nearby, or a new one. Only then is it
+    written. It remembers the last MAX_AGE_S of threats and links, so
+    a restart picks up where it left off.
+    """
 
     def __init__(self, conn, now):
         """Restore the threats of the last MAX_AGE_S from the database,
@@ -109,7 +127,9 @@ class Tracker:
             self.threats[tid] = t
 
     def sane(self, p, received_at):
-        """Why observation p is rejected on its own, or None if it is fine."""
+        """Why observation p is garbage on its own, without looking at any
+    threat: outside the map, too old to be news, or from the future
+    (clocks differ, but not by minutes). None if it is fine."""
         if not (LAT_RANGE[0] <= p.lat <= LAT_RANGE[1]
                 and LON_RANGE[0] <= p.lon <= LON_RANGE[1]):
             return "outside the map"

@@ -1,5 +1,11 @@
 """The live screen of `watch`: the nearest threats, redrawn in place.
 
+Every REDRAW_S (watch.py) the screen is built anew from the database:
+recent() reads the last minutes, select() turns each threat within
+RADIUS_KM into a Seen (its motion from motion.py, its eta), and
+Screen.draw() lays them out. Nothing is kept between redraws but the
+Bell's memory of who has beeped.
+
 The whole terminal, one frame: home and the clock in the top border,
 then one headline that says at a glance how things are (quiet, threats
 around, threats coming, the first one close), the table of threats
@@ -62,7 +68,11 @@ FRAME_LINES = 6
 
 
 class Seen(NamedTuple):
-    """A threat as the screen sees it now."""
+    """One threat as the screen sees it at one redraw: what select()
+    computed from the database, everything a row and the bell need.
+    Two ages, because a source may repeat an old spot: age says how
+    old the position is (it drives the motion and the eta), heard how
+    long the sources have been quiet about it (it dims the row)."""
     tid: int
     motion: motion.Motion
     type: str
@@ -213,7 +223,8 @@ def speed(t):
 
 
 def row(t):
-    """The table cells of a Seen threat, but its location."""
+    """The table cells of a Seen threat, in COLUMNS order, but its
+    location: that one needs the Screen's Nearest to look up."""
     return (f"{t.motion.distance:.0f} km", t.type, course(t), eta(t),
             speed(t))
 
@@ -231,7 +242,10 @@ class Bell:  # pylint: disable=too-few-public-methods
         self.last = None    # when it last beeped
 
     def due(self, seen, now):
-        """Should it beep now, for the Seen threats?"""
+        """Should it beep now? Yes when one of the Seen threats has just
+    come within BELL_S of home for the first time, and the last beep
+    is QUIET_S ago or more. Each threat is remembered after that, so
+    it never beeps twice, nor late."""
         new = {t.tid for t in seen
                if t.eta is not None and t.eta <= BELL_S} - self.done
         if not new:
@@ -273,7 +287,10 @@ def select(home, types, observations, now):
 
 
 class Screen:
-    """The screen of one watch run: what to read and around where."""
+    """The screen of one watch run, bound to home: reads the threats
+    around it from the database (threats) and lays them out in one
+    frame (draw). It loads the settlements for the location column
+    once, at the start; everything else is read anew each redraw."""
 
     # No age column: staring at the screen, nobody reads it; old news
     # is dimmed (row_style), and the eta already counts the age in.
@@ -287,7 +304,8 @@ class Screen:
         self.label = self.nearest.label(home, region=False)
 
     def threats(self, now):
-        """The Seen threats around home now, as select() picks them."""
+        """The Seen threats within RADIUS_KM of home at now, nearest first:
+    read from the database and computed afresh at every redraw."""
         return select(self.home, *recent(self.conn, now), now)
 
     def draw(self, status, now, size, found):
@@ -306,7 +324,10 @@ class Screen:
                      subtitle_align="left", height=height, width=width)
 
     def table(self, found, room):
-        """The threats table, room rows at most, the rest counted."""
+        """The threats table: as many rows as room lines allow, nearest
+    first, so the closest threats are never cut; the rest are counted
+    in one dim line under it. Location takes the width left over and
+    is cut with an ellipsis, the other columns never wrap."""
         table = Table(box=None, pad_edge=False, header_style="bold",
                       expand=True)
         for name in self.COLUMNS:

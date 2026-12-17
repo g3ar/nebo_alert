@@ -123,13 +123,17 @@ def area_centres(db):
 
 
 def new_threat(db, type_, last_seen):
-    """Add a threat; returns its id."""
+    """Add one of our threats, of type_ (our class), first reported at
+    last_seen; returns its id, which its observations will refer to.
+    Only the tracker creates threats."""
     return db.execute("INSERT INTO threats(type, last_seen) VALUES(?, ?)",
                       (type_, last_seen)).lastrowid
 
 
 def update_threat(db, threat_id, type_, last_seen):
-    """Store a threat's refined type and its latest time."""
+    """Store what a new report changed about a threat: its type (a
+    source may name it more precisely) and last_seen, the latest time
+    any source reported it, repeats of a spot included."""
     db.execute("UPDATE threats SET type = ?, last_seen = ? WHERE id = ?",
                (type_, last_seen, threat_id))
 
@@ -145,7 +149,9 @@ def add_observation(db, threat_id, source, p, received_at):
 
 
 def recent_threats(db, since):
-    """Threats seen at or after since: {id: (type, last_seen)}."""
+    """The threats some source has reported at or after since:
+    {id: (type, last_seen)}. The screen and the heatmap show these;
+    their positions come from threat_observations()."""
     rows = db.execute("SELECT id, type, last_seen FROM threats "
                       "WHERE last_seen >= ?", (since,))
     return {i: (t, last) for i, t, last in rows}

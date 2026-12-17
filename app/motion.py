@@ -20,6 +20,9 @@ the REACH_KM circle count from its latest observation, so whatever
 the sources lag behind is already spent from them; arrival() turns
 them into the time left now.
 
+A threat a source keeps on one spot is "holding" too (motion(),
+still): whatever heading the source repeats, it isn't going there.
+
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
 This program is free software: you can redistribute it and/or modify
@@ -85,7 +88,12 @@ TYPICAL_KMH = {"drone": 185, "piston_drone": 185, "jet_drone": 500,
 class Motion:  # pylint: disable=too-many-instance-attributes
     # One plain record of what the observations tell; splitting it would only
     # scatter fields that are always read together.
-    """A threat's motion as far as its observations tell."""
+    """Where a threat is relative to home and where its line takes it,
+    as of its latest observation. Positions are in km east and north
+    of home on a flat map (geo.to_km); times count from that latest
+    observation, so the caller subtracts the age of the news
+    (arrival(), course_now()). Unknown parts are None: no heading, no
+    course; no speed, no times."""
     east: float                 # its latest position, km from home
     north: float
     speed: Optional[float]      # km/h, measured; None if unknown
@@ -119,7 +127,10 @@ class Motion:  # pylint: disable=too-many-instance-attributes
 
 
 def slope(ts, vs):
-    """Least-squares slope of values vs against times ts."""
+    """Least-squares slope of values vs against times ts: the speed
+    along one axis that fits all the points best, so one bad position
+    moves it a little instead of anywhere. ts must not all be equal
+    (measure() makes sure they span MIN_SPAN_S)."""
     mt, mv = sum(ts) / len(ts), sum(vs) / len(vs)
     var = sum((t - mt) ** 2 for t in ts)
     return sum((t - mt) * (v - mv) for t, v in zip(ts, vs)) / var

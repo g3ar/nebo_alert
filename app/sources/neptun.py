@@ -25,7 +25,14 @@ from app.sources.base import Observation, Source, unix
 
 
 class Neptun(Source):
-    """/api/v1/threats: the threats active now."""
+    """/api/v1/threats: the threats active now.
+
+    The busiest source: a threat is usually updated every minute or
+    two, with a short trail of earlier positions. Two habits matter
+    downstream: it often has no heading (about half of its rows), and
+    it keeps re-dating one spot for minutes, up to hours, while it
+    still lists the threat; the tracker stores such a repeat once.
+    """
     name = "neptun"
     url = "https://neptun.in.ua/api/v1/threats"
     TYPES = {

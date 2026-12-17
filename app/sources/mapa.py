@@ -24,7 +24,12 @@ from app.sources.base import Observation, Source
 
 
 class Mapa(Source):
-    """/api/v1/current: the active attack and all its objects."""
+    """/api/v1/current: the active attack and all its objects.
+
+    Updates a threat seldom (about every 10 min, half the time; it
+    always gives a heading), so a mapa.ua-only threat may drop off the
+    watch screen between its updates and come back with the next.
+    """
     name = "mapa"
     url = "https://mapa.ua/api/v1/current"
     TYPES = {

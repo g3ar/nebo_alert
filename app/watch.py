@@ -14,6 +14,11 @@
   the database every few seconds (view.py), and beeps when a threat
   is about to reach home.
 
+The threads only talk through the queue and the database (and the
+Status records, each written by one thread): no locks to get wrong.
+start() runs the pollers and the writer alone, which is all heatmap
+needs (heat.py).
+
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
 This program is free software: you can redistribute it and/or modify
@@ -62,7 +67,11 @@ class Status:
 
 
 def poll(source, inbox, status, stop):
-    """Fetch source every INTERVAL_S until stop; observations go to inbox."""
+    """A poller thread's life: fetch source every INTERVAL_S until stop
+    and put (source name, observations, time received) on inbox for
+    the writer. Its status shows on the screen: when it last answered,
+    or why it failed. A failure never ends the loop: the retries in
+    net.py have already waited, so it waits for the next round."""
     while not stop.is_set():
         try:
             observations = source.observations()
@@ -79,7 +88,10 @@ def poll(source, inbox, status, stop):
 
 
 def write(conn, inbox, statuses, stop):
-    """Feed the tracker from inbox until stop."""
+    """The writer thread's life: take what the pollers put on inbox, in
+    order, and let the tracker check, match and store it, until stop.
+    The only thread that writes threats, so matching across sources
+    never races; it counts per source what was stored and rejected."""
     tracker = Tracker(conn, int(time.time()))
     while not stop.is_set():
         try:
@@ -116,7 +128,9 @@ def start(db_path):
 
 
 def run(db_path, home):
-    """Watch for home (a search.Match) until Ctrl+C."""
+    """`nebo_alert watch` itself, home (a search.Match) already picked:
+    start the pollers and the writer, then show the live screen until
+    Ctrl+C; without a terminal only collect into the database."""
     conn = db.connect(db_path)
     stop, statuses = start(db_path)
     try:
@@ -137,7 +151,7 @@ def show(conn, home, statuses):
     watching needs to hear."""
     screen, bell = view.Screen(conn, home), view.Bell()
 
-    def now_frame():
+    def now_frame():  # the clock is read at each redraw, not once
         return frame(screen, bell, statuses, int(time.time()))
     # screen=True: the terminal's alternate screen, as htop or less use
     # it; Ctrl+C gives back the terminal as it was.
@@ -149,7 +163,9 @@ def show(conn, home, statuses):
 
 
 def frame(screen, bell, statuses, now):
-    """One redraw: the screen for now, beeping first if it is due."""
+    """One redraw: read the threats around home for now, beep if one
+    has just come within view.BELL_S (Bell decides), and return the
+    screen to show, fitted to the terminal's current size."""
     found = screen.threats(now)
     if bell.due(found, now):
         console.bell()  # the terminal's own beep: "\a"

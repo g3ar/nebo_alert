@@ -96,7 +96,10 @@ class AreaTree(Tree):
 
 
 class Picker(App):
-    """The search field and the tree; exits with a Match or None."""
+    """The full-screen search: a field on top, the tree of matches
+    below, a help line. Typing searches anew on every keystroke;
+    run() returns the picked settlement (a search.Match), or None if
+    the user quit."""
 
     CSS = """
     AreaTree { height: 1fr; }
@@ -116,6 +119,7 @@ class Picker(App):
         self.matches = []
 
     def compose(self):
+        """Textual builds the screen from these, top to bottom."""
         # No select-all on focus: a letter typed in the tree is sent
         # here and must extend the search, not replace it.
         yield Input(value=self.text, placeholder="settlement name",

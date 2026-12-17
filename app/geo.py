@@ -1,4 +1,10 @@
-"""Distances on the Earth's surface.
+"""Distances and directions on the Earth's surface.
+
+Two ways to measure, for two jobs: haversine_km() for an exact
+distance between two places (how far a threat is, which city is
+nearest), to_km() for a flat east/north map around home, where a
+threat's motion becomes straight lines (motion.py). The rest turns
+directions into words and arrows for the screen.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -18,7 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import math
 
 # Mean Earth radius. Treating the Earth as a sphere errs by up to ~0.5 %,
-# far below what matters here: the trigger zone is +-20 km and the
+# far below what matters here: home's circle is 10 km and the
 # positions in threat reports are much rougher than that.
 EARTH_RADIUS_KM = 6371.0
 
@@ -35,6 +41,9 @@ def haversine_km(lat1, lon1, lat2, lon2):
          + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2)
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(a))
 
+
+# Eight directions, clockwise from north, 45 degrees apart: where a
+# threat is relative to a town ("12 km NE of ...").
 COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 # The same eight directions as arrows pointing the way a threat flies:
 # one flying from the north (heading S) is drawn as a down arrow.

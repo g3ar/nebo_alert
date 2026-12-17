@@ -182,7 +182,10 @@ class Reader:
 
 
 def read_pbf(path):
-    """Read the extract in one pass; returns a Map."""
+    """Read the OSM extract at path (.osm.pbf, or .opl in the tests)
+    in one pass and return a Map: the admin areas, the cities and
+    towns, and the areas' centres. Shows a spinner with a running
+    count: the whole country takes a few seconds."""
     reader = Reader()
     # The filter runs inside the C++ reader and drops objects without
     # these tags before Python sees them; that keeps one pass over the

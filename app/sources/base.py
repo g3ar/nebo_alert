@@ -40,13 +40,17 @@ console = get_console()
 
 class Observation(NamedTuple):
     """One normalized observation of a threat (a row of `observations`,
-    without the source name and the time we received it)."""
-    threat: str
-    type: str
-    observed_at: int  # unix time
+    without the source name and the time we received it): where the
+    source says the threat was at a moment. A source's response gives
+    one or more per threat; tracker.py decides which threat of ours
+    each belongs to."""
+    threat: str       # the source's own id of the threat, not ours
+    type: str         # our class (Source.TYPES), not the source's word
+    observed_at: int  # unix time the threat was there, by the source
     lat: float
     lon: float
-    heading: Optional[float]
+    heading: Optional[float]  # degrees from north where it flies;
+                              # None if the source doesn't say
 
 
 def unix(iso):
@@ -99,7 +103,10 @@ class Source:
         return "unknown"
 
     def parse(self, data):
-        """Observations from the decoded response; each source its own."""
+        """Read the decoded JSON response into a list of Observation: each
+    source implements it for its own format. Map the type word with
+    classify(), skip what TYPES maps to None and threats the source
+    no longer reports as active; leave checking to the tracker."""
         raise NotImplementedError
 
     def observations(self):
