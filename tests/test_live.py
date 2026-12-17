@@ -94,7 +94,7 @@ def start(db_path, stop):
 
 def active(conn, now):
     """The latest (lat, lon) of each threat active at now."""
-    rows = db.target_points(conn, now - ACTIVE_S)
+    rows = db.threat_observations(conn, now - ACTIVE_S)
     return [r[-1][1:3] for r in rows.values()]
 
 

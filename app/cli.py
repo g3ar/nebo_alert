@@ -175,6 +175,7 @@ def watch(words: list[str] = typer.Argument(None, metavar="[NAME]",
         console.print("[red]NAME is required without a terminal[/]")
         raise typer.Exit(1)
     home = resolve(conn, query) if query else pick(conn, query)
-    show_one(conn, home)
+    if not console.is_terminal:
+        show_one(conn, home)  # a log says what is watched; a screen will
     conn.close()
     watching.run(db.DB_PATH, home)

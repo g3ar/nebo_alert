@@ -128,7 +128,10 @@ def show(conn, home, statuses):
 
     def now_frame():
         return frame(screen, bell, statuses, int(time.time()))
-    with Live(now_frame(), console=console, auto_refresh=False) as live:
+    # screen=True: the terminal's alternate screen, as htop or less use
+    # it; Ctrl+C gives back the terminal as it was.
+    with Live(now_frame(), console=console, auto_refresh=False,
+              screen=True) as live:
         while True:
             time.sleep(REDRAW_S)
             live.update(now_frame(), refresh=True)
@@ -139,4 +142,4 @@ def frame(screen, bell, statuses, now):
     found = screen.threats(now)
     if bell.due(found, now):
         console.bell()  # the terminal's own beep: "\a"
-    return screen.draw(statuses, now, console.height, found)
+    return screen.draw(statuses, now, console.size, found)

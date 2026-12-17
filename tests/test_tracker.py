@@ -20,7 +20,7 @@ from app import db, tracker
 from tests.common import T0, drone, make_tracker
 
 
-def test_tracker_rejects_bad_points(conn):
+def test_tracker_rejects_bad_observations(conn):
     """Outside the map, too old, from the future, impossible jumps."""
     tr = make_tracker(conn)
     new, rejected = tr.add("s", [

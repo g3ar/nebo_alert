@@ -121,19 +121,19 @@ def area_centres(db):
     return {norm_name(name): (lat, lon) for name, lat, lon in rows}
 
 
-def new_target(db, type_, last_seen):
+def new_threat(db, type_, last_seen):
     """Add a threat; returns its id."""
     return db.execute("INSERT INTO threats(type, last_seen) VALUES(?, ?)",
                       (type_, last_seen)).lastrowid
 
 
-def update_target(db, threat_id, type_, last_seen):
+def update_threat(db, threat_id, type_, last_seen):
     """Store a threat's refined type and its latest time."""
     db.execute("UPDATE threats SET type = ?, last_seen = ? WHERE id = ?",
                (type_, last_seen, threat_id))
 
 
-def add_point(db, threat_id, source, p, received_at):
+def add_observation(db, threat_id, source, p, received_at):
     """Store observation p (a sources.Observation) of a threat. Repeats are the
     caller's to skip (tracker.Tracker knows what each source sent)."""
     db.execute(
@@ -143,14 +143,14 @@ def add_point(db, threat_id, source, p, received_at):
          p.lon, p.heading))
 
 
-def recent_targets(db, since):
+def recent_threats(db, since):
     """Threats seen at or after since: {id: (type, last_seen)}."""
     rows = db.execute("SELECT id, type, last_seen FROM threats "
                       "WHERE last_seen >= ?", (since,))
     return {i: (t, last) for i, t, last in rows}
 
 
-def target_points(db, since):
+def threat_observations(db, since):
     """Observations made at or after since, for threats seen since then:
     {threat id: [(observed_at, lat, lon, heading, source, source_id)]},
     each list in time order."""

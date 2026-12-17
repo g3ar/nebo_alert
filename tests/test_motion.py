@@ -34,14 +34,18 @@ def test_motion_regression():
     assert m.distance == pytest.approx(43.6, abs=1)
 
 
-def test_motion_single_point_and_still():
-    """One observation: the source's heading decides; a scatter around one
-    place has neither speed nor heading."""
+def test_motion_single_observation_and_still():
+    """One observation: the source's heading decides; a scatter around
+    one place has neither speed nor heading, and after HOLD_S it is
+    "holding"."""
     m = motion.motion(50.0, 30.0, [(T0, 50.0, 29.0, 270.0)])
     assert m.speed is None and m.course == "away"
     rows = [(T0, 50.0, 29.0, None), (T0 + 600, 50.0, 29.001, None)]
     m = motion.motion(50.0, 30.0, rows)
-    assert m.speed is None and m.heading is None and m.course is None
+    assert m.speed is None and m.heading is None
+    assert m.course == "holding"
+    rows = [(T0, 50.0, 29.0, None), (T0 + 60, 50.0, 29.001, None)]
+    assert motion.motion(50.0, 30.0, rows).course is None  # too short
 
 
 def test_course():

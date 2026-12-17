@@ -1,13 +1,18 @@
 """The live screen of `watch`: the nearest threats, redrawn in place.
 
-A header with the clock and how each source is doing, then a table of
-the threats within RADIUS_KM, nearest first, as many as fit the
-window. Colour goes to whole rows only, by one rule (row_style): red
-for a threat that reaches home within RED_S, bright for one that
-reaches it later, dimmed for one unseen for STALE_S, the rest plain; a
-threat is gone after HIDE_S. Bell decides when the terminal beeps.
-This module only draws: the numbers come from the database (the
-tracker's reconciled threats) through motion.motion.
+The whole terminal, one frame: home and the clock in the top border,
+then one headline that says at a glance how things are (quiet, threats
+around, threats coming, the first one close), the table of threats
+within RADIUS_KM nearest first, as many as fit, and the sources in the
+bottom border, a tick each while they are fine. Counters for debugging
+(observations stored, rejected) stay off the screen.
+
+Colour goes to whole rows only, by one rule (row_style): red for a
+threat that reaches home within RED_S, bright for one that reaches it
+later, dimmed for one unseen for STALE_S, the rest plain; the headline
+takes the colour of the most urgent row. A threat with no news is
+gone after HIDE_S, unless it is still on its way to home. Bell decides
+when the terminal beeps.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -27,7 +32,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import time
 from typing import NamedTuple, Optional
 
+from rich.align import Align
+from rich.cells import cell_len
 from rich.console import Group
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
@@ -35,14 +43,21 @@ from app import db, geo, motion, search
 
 RADIUS_KM = 300
 STALE_S = 3 * 60
-HIDE_S = 30 * 60
+# A threat with no news for this long is off the screen (it stays in the
+# database): sources drop a threat about as soon (NEPTUN after ~5 min
+# without a report), and a row nobody updates only clutters. Not one
+# with an eta, though: a Shahed going low drops out of the reports,
+# and that is when it may be closing in; it stays while its line says
+# it is coming (motion.arrival: at most GUESS_S after its news).
+HIDE_S = 5 * 60
 RED_S = 5 * 60   # reaching home sooner than this: a red row
 BELL_S = 3 * 60  # reaching home sooner than this: beep, once a threat
 QUIET_S = 5 * 60  # at most one beep per this long
 NEAR_KM = 3  # closer than this to a settlement, the threat is "at" it
-# Lines the screen spends besides the threat rows: the header (clock,
-# one per source), the table's heading and rule, the "... more" line.
-FRAME_LINES = 5
+# Lines the screen spends besides the threat rows: the two borders, the
+# headline and the blank line under it, the table's heading, the
+# "... more" line.
+FRAME_LINES = 6
 
 
 class Seen(NamedTuple):
@@ -65,25 +80,47 @@ def ago(seconds):
     return f"{seconds // 3600:.0f}h"
 
 
-def header(status, now):
-    """The clock and one line per source: when it last answered, its
-    error if the last try failed, what the tracker rejected."""
-    lines = [Text(time.strftime("%H:%M:%S", time.localtime(now)),
-                  style="bold")]
+def title(home, clock, width):
+    """The top border's text: home on the left, the clock on the right,
+    the border's line between them, for a frame width cells wide."""
+    # Rich draws "╭─ " + title + " ─...─╮": six cells are its own.
+    gap = max(width - 6 - cell_len(home) - cell_len(clock) - 2, 1)
+    return Text.assemble((home, "bold"), " " + "\u2500" * gap + " ",
+                         (clock, "bold"))
+
+
+def headline(found):
+    """How things are, in one line: quiet, threats around but none
+    coming, or how many are coming and how soon the first."""
+    coming = [t.eta for t in found if t.eta is not None]
+    if coming:
+        first = min(coming)
+        when = "is here" if first == 0 else f"in {ago(first)}"
+        return Text(f" \u25b2 {len(coming)} coming \u2014 first {when} ",
+                    style="bold white on red" if first <= RED_S
+                    else "bold yellow")
+    if found:
+        return Text(f"{len(found)} threats within {RADIUS_KM} km, "
+                    "none coming")
+    return Text(f"\u2713 quiet \u2014 no threats within {RADIUS_KM} km",
+                style="green")
+
+
+def footer(status, now):
+    """The sources, for the bottom border: a tick and how long ago each
+    answered, its error if the last try failed, or "waiting"."""
+    text = Text()
     for s in status.values():
-        line = Text(f"{s.host} ")
+        if text:
+            text.append(" \u00b7 ")
+        text.append(f"{s.host} ")
         if s.error:
-            line.append(f"x {s.error}", style="red")
+            text.append(f"\u2717 {s.error}", style="red")
         elif s.ok_at:
-            line.append(f"ok {ago(now - s.ok_at)} ago", style="green")
+            text.append(f"\u2713 {ago(now - s.ok_at)}", style="green")
         else:
-            line.append("waiting", style="yellow")
-        line.append(f"  {s.new} observations")
-        if s.rejected:
-            why = ", ".join(f"{n} {r}" for r, n in s.rejected.items())
-            line.append(f", rejected: {why}", style="yellow")
-        lines.append(line)
-    return lines
+            text.append("waiting", style="yellow")
+    return text
 
 
 def position(nearest, lat, lon):
@@ -103,9 +140,12 @@ def position(nearest, lat, lon):
 
 def course(t):
     """Where a Seen threat flies and what that means for home: "SW, to
-    you", "E, passing", "N, away", "S, passed"; "?" while the heading
-    is unknown. Where the threat is now, the position column says."""
+    you", "E, passing", "N, away", "S, passed"; "holding" when it has
+    stood near one place for minutes; "?" while the heading is
+    unknown. Where the threat is now, the position column says."""
     m = t.motion
+    if m.course == "holding":
+        return "holding"  # circling near one place: no heading to give
     if m.heading is None:
         return "?"
     return f"{geo.compass(m.heading)}, {motion.course_now(m, t.age)}"
@@ -134,8 +174,7 @@ def row(t):
     """The table cells of a Seen threat, but its position."""
     m = t.motion
     speed = f"~{m.speed:.0f} km/h" if m.speed is not None else "-"
-    return (f"{m.distance:.0f} km", t.type, course(t), eta(t.eta), speed,
-            ago(t.age))
+    return f"{m.distance:.0f} km", t.type, course(t), eta(t.eta), speed
 
 
 class Bell:  # pylint: disable=too-few-public-methods
@@ -166,47 +205,67 @@ class Bell:  # pylint: disable=too-few-public-methods
 class Screen:
     """The screen of one watch run: what to read and around where."""
 
-    COLUMNS = ("dist", "type", "course", "eta", "speed", "age",
-               "position")
-    RIGHT = ("dist", "eta", "speed", "age")  # numbers align right
+    # No age column: staring at the screen, nobody reads it; old news
+    # is dimmed (row_style), and the eta already counts the age in.
+    COLUMNS = ("dist", "type", "course", "eta", "speed", "position")
+    RIGHT = ("dist", "eta", "speed")  # numbers align right
 
     def __init__(self, conn, home):
         """conn: the database; home: the search.Match watched for."""
         self.conn, self.home = conn, home
         self.nearest = search.Nearest(conn)  # loaded once: ~25 k rows
+        self.label = f"{home.name}, {self.nearest.district(home)}"
 
     def threats(self, now):
-        """The Seen threats within RADIUS_KM seen in the last HIDE_S,
-        nearest first."""
-        since = now - HIDE_S
-        types = db.recent_targets(self.conn, since)
+        """The Seen threats within RADIUS_KM, nearest first: those
+        seen in the last HIDE_S, and older ones still coming home."""
+        keep = max(HIDE_S, motion.GUESS_S)
+        types = db.recent_threats(self.conn, now - keep)
+        # The motion needs the observations of its whole window, which
+        # reaches further back.
+        since = now - keep - motion.WINDOW_S
         out = []
-        for tid, rows in db.target_points(self.conn, since).items():
+        for tid, rows in db.threat_observations(self.conn, since).items():
             if tid not in types:
                 continue
             type_ = types[tid][0]
             m = motion.motion(self.home.lat, self.home.lon, rows, type_)
-            if m.distance <= RADIUS_KM:
-                age = now - rows[-1][0]
+            age = now - rows[-1][0]
+            eta_s = motion.arrival(m, age)
+            if m.distance <= RADIUS_KM and (age <= HIDE_S
+                                            or eta_s is not None):
                 out.append(Seen(tid, m, type_, age, rows[-1][1],
-                                rows[-1][2], motion.arrival(m, age)))
+                                rows[-1][2], eta_s))
         return sorted(out, key=lambda t: t.motion.distance)
 
-    def draw(self, status, now, height, found):
-        """The whole screen for this moment, fitted to height lines;
-        found: the Seen threats, as threats() gave them."""
-        table = Table(box=None, pad_edge=False, header_style="bold")
+    def draw(self, status, now, size, found):
+        """The whole screen for this moment, size (width, height) of
+        the terminal; found: the Seen threats, as threats() gave them."""
+        width, height = size
+        if found:
+            body = Group(headline(found), Text(""), self.table(
+                found, max(height - FRAME_LINES, 1)))
+        else:  # nothing to tabulate: the headline alone, in the middle
+            body = Align.center(headline(found), vertical="middle",
+                                height=max(height - 2, 1))
+        clock = time.strftime("%H:%M:%S", time.localtime(now))
+        return Panel(body, title=title(self.label, clock, width),
+                     title_align="left", subtitle=footer(status, now),
+                     subtitle_align="left", height=height, width=width)
+
+    def table(self, found, room):
+        """The threats table, room rows at most, the rest counted."""
+        table = Table(box=None, pad_edge=False, header_style="bold",
+                      expand=True)
         for name in self.COLUMNS:
-            table.add_column(name, justify="right" if name in self.RIGHT
-                             else "left")
-        room = max(height - FRAME_LINES - len(status), 1)
+            table.add_column(name, no_wrap=True, justify="right"
+                             if name in self.RIGHT else "left",
+                             ratio=1 if name == "position" else None,
+                             overflow="ellipsis")
         for t in found[:room]:
             table.add_row(*row(t), position(self.nearest, t.lat, t.lon),
                           style=row_style(t))
-        parts = header(status, now) + [table]
-        if not found:
-            parts.append(Text(f"no threats within {RADIUS_KM} km"))
-        elif len(found) > room:
-            parts.append(Text(f"... {len(found) - room} more within "
-                              f"{RADIUS_KM} km"))
-        return Group(*parts)
+        if len(found) <= room:
+            return table
+        return Group(table, Text(f"... {len(found) - room} more within "
+                                 f"{RADIUS_KM} km", style="dim"))

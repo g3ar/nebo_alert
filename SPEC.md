@@ -156,13 +156,14 @@ Observations are checked and reconciled **before** they are written: the
 database holds our threats, not the sources'. Starting values, to be
 tuned on real data:
 
-- An observation is rejected if it is outside lat 43–54, lon 21–42 (Ukraine
-  and the launch areas around it), older than 30 min, more than 1 min
-  in the future, or farther from its threat's last observation than the
-  class can fly in between (drones 600 km/h, cruise missiles and
-  bombs 1000 km/h, plus 15 km for rough positions; ballistic and
-  unknown not checked). Rejections are counted per reason and shown;
-  an observation a source repeats is neither stored nor counted again.
+- An observation is rejected if it is outside lat 43–54, lon 21–42
+  (Ukraine and the launch areas around it), older than 30 min, more
+  than 1 min in the future, or farther from its threat's last
+  observation than the class can fly in between (drones 600 km/h,
+  cruise missiles and bombs 1000 km/h, plus 15 km for rough positions;
+  ballistic and unknown not checked). Rejections are counted per
+  reason; an observation a source repeats is neither stored nor
+  counted again.
 - A source id seen before continues its threat. A new one joins the
   nearest active threat that another source reports within 2 min and
   15 km, of a compatible type (`unknown` fits anything, `drone` fits
@@ -220,23 +221,43 @@ CREATE TABLE observations (
 
 ## Live screen
 
-In a terminal `watch` shows the nearest threats, rebuilt from the
-database every 5 s:
+In a terminal `watch` takes the whole terminal (its alternate screen,
+as `htop` does; Ctrl+C gives it back as it was) and shows the nearest
+threats in one frame, rebuilt from the database every 5 s and fitted
+to the terminal's size:
 
-- a header: the clock, and per source when it last answered (or its
-  last error), observations stored this run, rejections by reason;
-- a table of the threats within 300 km seen in the last 30 min,
-  nearest first, as many as fit the window, the rest as "… N more":
-  distance, type, course, eta, speed, age of the latest observation,
-  and position;
+- top border: home (settlement, district) on the left, the clock on
+  the right;
+- headline, the one line to read at a glance: "✓ quiet — no threats
+  within 300 km" (green), "N threats within 300 km, none coming", or
+  "▲ N coming — first in 4m" (yellow; a red banner when the first is
+  within 5 min, "first is here" when it is within 10 km);
+- a table of the threats within 300 km seen in the last 5 min,
+  nearest first, as many as fit, the rest as "… N more": distance,
+  type, course, eta, speed and position, which takes the width left
+  over. A threat with no news for longer is off the screen, not out of
+  the database: sources drop it about as soon, and a row nobody
+  updates only clutters. Unless it has an eta: a Shahed going low
+  drops out of the reports, and that is when it may be closing in, so
+  it stays while its line still brings it home (at most 10 min after
+  its news, see eta). No age column: watching the screen, nobody
+  reads it; news over 3 min old is dimmed, and the eta already counts
+  the age in. With no threats there is no table, only the headline in
+  the middle;
+- bottom border: the sources, each with a tick and how long ago it
+  answered, its error in red, or "waiting". Counters (observations
+  stored, rejected) are for debugging and stay off the screen;
+- a settlement given by a name that matches it alone is not printed
+  before the screen (the frame names it); without a terminal it is;
 - reaching home: the threat's line, extended straight ahead, comes
   within 10 km of home (positions are rough to about that much);
 - course: where the threat flies and what that means for home, in one
   cell — "SW, to you" when it reaches home, "S, passed" when by its
   line it has gone through and out again with no newer observation,
-  "N, away" when it flies off, "E, passing" otherwise, "?" while
-  unknown. Where the threat is now is the position's job, so there is
-  no separate "direction from home";
+  "N, away" when it flies off, "E, passing" otherwise, "holding" when
+  it has stood near one place for 3 min, "?" while unknown. Where the
+  threat is now is the position's job, so there is no separate
+  "direction from home";
 - eta: the time left until it comes within those 10 km, "now" when it
   is there, "-" when it won't. It counts from the threat's latest
   observation minus that observation's age, so the sources' lag is
@@ -258,8 +279,11 @@ database every 5 s:
 - motion: a least-squares line through the threat's observations of
   the last 10 min, in km on a flat map around home; under 20 km/h it
   is the scatter of a threat placed at one settlement, so neither
-  speed nor heading. A single observation has no speed; the heading a
-  source gave still gives its course.
+  speed nor heading, and after 3 min it is "holding". That is news,
+  not a glitch to filter: Shaheds circle near a town before they
+  strike, and channels keep posting "over X", which the sources put
+  at X's centre each time. A single observation has no speed; the
+  heading a source gave still gives its course.
 
 Without a terminal `watch` only collects (output: see TODO.md).
 

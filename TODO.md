@@ -27,5 +27,10 @@ and remove it from here.
 - [ ] Ballistic signal: beep on any ballistic report for the home
       region or community, without waiting for a track (there is none
       to see).
+- [ ] Radar beside the table on the live screen: home in the middle,
+      rings at 50/100/300 km (zooming in when threats are close), each
+      threat a dot with an arrow where it flies, coloured as its row,
+      fading with the age of its news; drawn with Braille cells (2x4
+      dots each), no new dependency; hidden in a narrow terminal.
 - [ ] Strike history: where threats hit (their targets), kept in its
       own table of the same database, for analysing attacks later.

@@ -2,12 +2,14 @@
 
 Sources report the same threat under their own ids, sometimes with
 garbage: a position outside the map, hours-old "active" threats, a
-jump no drone can make. The tracker sits between the sources and the
-database: every observation is checked, then attached to one of *our*
-threats - the one its source id was attached to before, or an active
-threat another source already reports nearby, or a new one. Only
-then is it written. So the database holds our threats, each with the
-observations every source gave for it.
+jump no drone can make. A threat staying on one spot is not garbage:
+Shaheds circle before they strike (see motion.py, "holding").
+The tracker sits between the sources and the database: every
+observation is checked, then attached to one of *our* threats - the
+one its source id was attached to before, or an active threat another
+source already reports nearby, or a new one. Only then is it written.
+So the database holds our threats, each with the observations every
+source gave for it.
 
 One tracker runs in one thread (watch.py feeds it from a queue): if
 two sources matched threats in parallel, both could create a threat
@@ -92,8 +94,8 @@ class Tracker:
         # (source, source id) -> (our id, the latest time it sent); our
         # id is None while all its observations were rejected.
         self.links = {}
-        types = db.recent_targets(conn, now - MAX_AGE_S)
-        for tid, rows in db.target_points(conn, now - MAX_AGE_S).items():
+        types = db.recent_threats(conn, now - MAX_AGE_S)
+        for tid, rows in db.threat_observations(conn, now - MAX_AGE_S).items():
             if tid not in types:
                 continue
             t = Threat(types[tid][0], rows[-1][:4])
@@ -172,7 +174,7 @@ class Tracker:
             if tid is None:
                 tid = self.match(source, p)
             if tid is None:
-                tid = db.new_target(self.conn, p.type, p.observed_at)
+                tid = db.new_threat(self.conn, p.type, p.observed_at)
                 self.threats[tid] = Threat(p.type, p[2:])
             t = self.threats[tid]
             t.type = refine(t.type, p.type)
@@ -180,8 +182,8 @@ class Tracker:
                 t.last = (p.observed_at, p.lat, p.lon, p.heading)
             t.seen[source] = p.observed_at
             self.links[(source, p.threat)] = (tid, p.observed_at)
-            db.add_point(self.conn, tid, source, p, received_at)
-            db.update_target(self.conn, tid, t.type, t.last[0])
+            db.add_observation(self.conn, tid, source, p, received_at)
+            db.update_threat(self.conn, tid, t.type, t.last[0])
             new += 1
         self.forget(received_at)
         self.conn.commit()

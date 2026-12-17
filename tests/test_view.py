@@ -64,7 +64,8 @@ def test_nearest(conn):
 
 
 def test_screen(conn):
-    """Nearest first, far ones left out, rows fitted to the height."""
+    """Home in the frame, nearest first, far ones left out, rows fitted
+    to the height, the sources in the bottom border."""
     tr = make_tracker(conn)
     tr.add("s", [drone("far", T0, 50.0, 36.0), drone("b", T0, 50.0, 30.5),
                  drone("a", T0, 50.0, 30.2), drone("c", T0, 50.0, 31.0)],
@@ -72,8 +73,13 @@ def test_screen(conn):
     home = search.search(conn, "mykolaivka", ["oak"])[0][0]
     status = {"s": watch.Status("example.org", ok_at=T0)}
     screen = view.Screen(conn, home)
-    text = text_of(screen.draw(status, T0 + 60, 8, screen.threats(T0 + 60)))
-    assert "example.org ok 1m ago" in text
+    text = text_of(screen.draw(status, T0 + 60, (120, 8),
+                               screen.threats(T0 + 60)))
+    lines = text.splitlines()
+    assert len(lines) == 8 and all(len(x) == 120 for x in lines)
+    assert "Mykolaivka, North district" in lines[0]
+    assert "3 threats within 300 km, none coming" in lines[1]
+    assert "example.org \u2713 1m" in lines[-1]
     assert text.index("14 km") < text.index("36 km")
     assert "72 km" not in text and "1 more within 300 km" in text
     # The nearest is the Mykolaivka of Elm community, NW of the threat.
@@ -87,19 +93,29 @@ def test_ago_and_eta():
     assert [view.eta(s) for s in (None, 0, 240)] == ["-", "now", "4m"]
 
 
-def test_header():
-    """Per source: its error, or waiting, or when it answered and what
-    was rejected."""
+def test_footer():
+    """Per source: its error, or waiting, or when it answered."""
     status = {
         "a": watch.Status("a.example", error="ConnectionError"),
         "b": watch.Status("b.example"),
         "c": watch.Status("c.example", ok_at=T0 - 40, new=7),
     }
-    status["c"].rejected.update({"too old": 2})
-    text = text_of(view.Group(*view.header(status, T0)))
-    assert "a.example x ConnectionError" in text
-    assert "b.example waiting" in text
-    assert "c.example ok 40s ago  7 observations, rejected: 2 too old" in text
+    assert view.footer(status, T0).plain == (
+        "a.example \u2717 ConnectionError \u00b7 b.example waiting "
+        "\u00b7 c.example \u2713 40s")
+
+
+def test_headline():
+    """Quiet; threats around; coming, and how soon the first; red when
+    the first is within RED_S."""
+    assert "quiet" in view.headline([]).plain
+    assert view.headline([seen(1, None)]).plain == \
+        "1 threats within 300 km, none coming"
+    line = view.headline([seen(1, 600), seen(2, 400), seen(3, None)])
+    assert "2 coming \u2014 first in 6m" in line.plain
+    assert "red" not in str(line.style)
+    assert "red" in str(view.headline([seen(1, view.RED_S)]).style)
+    assert "first is here" in view.headline([seen(1, 0)]).plain
 
 
 def test_position_at_and_nowhere(conn):
@@ -111,13 +127,44 @@ def test_position_at_and_nowhere(conn):
 
 
 def test_screen_empty_and_course(conn):
-    """No threats: says so; a threat with a heading shows its course."""
+    """No threats: says so, alone in the middle of the frame; a threat
+    with a heading shows its course."""
     home = search.search(conn, "mykolaivka", ["oak"])[0][0]
     screen = view.Screen(conn, home)
     status = {"s": watch.Status("example.org", ok_at=T0)}
-    text = text_of(screen.draw(status, T0, 20, screen.threats(T0)))
-    assert "no threats within 300 km" in text
+    text = text_of(screen.draw(status, T0, (100, 21), screen.threats(T0)))
+    lines = text.splitlines()
+    assert "quiet" in lines[10] and "position" not in text
     make_tracker(conn).add("s", [drone("a", T0, 50.0, 30.5, heading=0)],
                            T0)
-    text = text_of(screen.draw(status, T0, 20, screen.threats(T0)))
+    text = text_of(screen.draw(status, T0, (100, 20), screen.threats(T0)))
     assert "N, passing" in text
+
+
+def test_screen_hides_old_news(conn):
+    """A threat with no news for HIDE_S is off the screen; one still
+    shown measures its motion over observations older than HIDE_S."""
+    home = search.search(conn, "mykolaivka", ["oak"])[0][0]
+    screen = view.Screen(conn, home)
+    tr = make_tracker(conn)
+    tr.add("s", [drone("old", T0, 50.0, 31.0)], T0)
+    # Flies east 3 km a minute over 8 min: half of it before HIDE_S.
+    tr.add("s", [drone("new", T0 + 60 * i, 50.0, 30.2 + 0.042 * i)
+                 for i in range(9)], T0 + 480)
+    found = screen.threats(T0 + 480)
+    assert len(found) == 1
+    assert found[0].motion.speed == pytest.approx(180, rel=0.05)
+
+
+def test_screen_keeps_what_is_coming(conn):
+    """No news for longer than HIDE_S, but its line still brings it
+    home: it stays on the screen. One standing on a spot holds."""
+    home = search.search(conn, "mykolaivka", ["oak"])[0][0]
+    screen = view.Screen(conn, home)
+    tr = make_tracker(conn)
+    # 100 km east of home, flying west at 185 km/h: home in ~29 min.
+    tr.add("s", [drone("a", T0, 50.0, 31.4, heading=270)], T0)
+    tr.add("s", [drone("b", T0 + 60 * i, 50.3, 30.0) for i in range(5)],
+           T0 + 240)
+    found = screen.threats(T0 + view.HIDE_S + 60)
+    assert [view.course(t) for t in found] == ["holding", "W, to you"]

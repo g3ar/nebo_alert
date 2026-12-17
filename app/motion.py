@@ -44,6 +44,10 @@ MIN_SPAN_S = 30     # observations closer in time than this measure nothing
 # threat that the sources keep placing at one settlement: neither speed
 # nor heading.
 STILL_KMH = 20
+# Standing like that for this long is "holding": Shaheds circle near a
+# town before they strike, and channels keep posting "over X", which the
+# sources put at X's centre each time. Shorter, it is just unknown.
+HOLD_S = 3 * 60
 REACH_KM = 10  # the line passing this close to home reaches it
 # The speed assumed when only a source's heading is known, km/h, by
 # type. Types not listed (ballistic, unknown) get no arrival time.
@@ -63,8 +67,9 @@ class Motion:  # pylint: disable=too-many-instance-attributes
     north: float
     speed: Optional[float]      # km/h, measured; None if unknown
     heading: Optional[float]    # degrees from north; None if unknown
-    course: Optional[str]       # "to you", "passing", "away"; None if
-                                # the heading is unknown
+    course: Optional[str]       # "to you", "passing", "away",
+                                # "holding" (standing for HOLD_S);
+                                # None if the heading is unknown
     enter: Optional[float]      # s after its latest observation when it comes
     leave: Optional[float]      # within REACH_KM of home and leaves
                                 # again; None if it doesn't or the
@@ -112,39 +117,43 @@ def course(east, north, heading):
 
 
 def measure(home_lat, home_lon, recent):
-    """(speed km/h, heading) from the recent rows; either may be None."""
+    """(speed km/h, heading, holding) from the recent rows; speed and
+    heading may be None; holding is True for a threat that has stood
+    on one spot for HOLD_S."""
     ts = [r[0] for r in recent]
     if ts[-1] - ts[0] < MIN_SPAN_S:
         # Nothing to measure: the latest heading a source gave.
         return None, next((r[3] for r in reversed(recent)
-                           if r[3] is not None), None)
+                           if r[3] is not None), None), False
     xy = [geo.to_km(home_lat, home_lon, r[1], r[2]) for r in recent]
     ve = slope(ts, [p[0] for p in xy])  # km/s
     vn = slope(ts, [p[1] for p in xy])
     speed = math.hypot(ve, vn) * 3600
     if speed < STILL_KMH:
-        return None, None  # "~0 km/h" would claim a measurement
-    return speed, geo.bearing(ve, vn)
+        # "~0 km/h" would claim a measurement; standing is the news.
+        return None, None, ts[-1] - ts[0] >= HOLD_S
+    return speed, geo.bearing(ve, vn), False
 
 
 def motion(home_lat, home_lon, rows, type_=None):
     """The Motion of a threat from its observations.
 
     rows: [(observed_at, lat, lon, heading, ...)] in time order, as
-    db.target_points gives them; type_ picks the typical speed when
+    db.threat_observations gives them; type_ picks the typical speed when
     there is a heading but nothing to measure the speed from.
     """
     last = rows[-1]
     east, north = geo.to_km(home_lat, home_lon, last[1], last[2])
-    speed, heading = measure(home_lat, home_lon,
-                             [r for r in rows if r[0] >= last[0] - WINDOW_S])
+    speed, heading, holding = measure(
+        home_lat, home_lon, [r for r in rows if r[0] >= last[0] - WINDOW_S])
     enter = leave = None
     kmh = speed or TYPICAL_KMH.get(type_)
     span = reach(east, north, heading) if heading is not None else None
     if span and kmh:
         enter, leave = (km / kmh * 3600 for km in span)
     return Motion(east, north, speed, heading,
-                  course(east, north, heading), enter, leave)
+                  "holding" if holding else course(east, north, heading),
+                  enter, leave)
 
 
 def course_now(m, age):
