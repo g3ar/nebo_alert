@@ -39,12 +39,12 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
 - **Name:** `nebo_alert` exactly — the project, the command, the
   entry point, the database. No hyphenated variants. The code
   directory is `app/` (an internal import name nobody types).
-- **Layout (KISS):** the code is one package, `app/`, one
-  module per concern (see `SPEC.md`, "Implementation"), plus the thin
-  entry point `nebo_alert.py` and the tests `test_nebo_alert.py` in the
-  repo root; everything else (docs, `Pipfile`, the database) lives flat
-  in the repo root. No `docs/`,
-  `src/`, sub-packages or other nested directories.
+- **Layout:** the code lives in the package `app/`, one module per
+  concern (see `SPEC.md`, "Implementation"); a concern made of several
+  parts of the same kind (e.g. threat sources, one class each) gets
+  its own sub-package. The thin entry point `nebo_alert.py`, the tests
+  `test_nebo_alert.py`, the docs, `Pipfile` and the database stay in
+  the repo root.
 - **Scripts hold only their own logic.** Environment and dependency
   handling (creating or switching virtualenvs, installing packages)
   belongs to pipenv, not to the code.
