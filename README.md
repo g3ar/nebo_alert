@@ -92,7 +92,7 @@ its terminal. Add a dependency with `pipenv install PACKAGE`: it updates
 
 ## Contributing
 
-See [AUTHORS.md](AUTHORS.md) (who and how) and
+See [CONTRIBUTING.md](CONTRIBUTING.md) (how) and
 [AGENTS.md](AGENTS.md) (technical rules).
 
 ## License

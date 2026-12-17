@@ -2,7 +2,7 @@
 
 This file is for any AI agent working on this repository (Claude Code,
 Codex, Cursor, Copilot, Aider, …). The same rules apply to human
-contributors; authorship and contribution basics are in `AUTHORS.md`.
+contributors; contribution rules are in `CONTRIBUTING.md`.
 
 ## Read first
 - `SPEC.md` is the **source of truth** for design decisions.
