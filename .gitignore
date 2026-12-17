@@ -1,0 +1,43 @@
+# --- nebo_alert data ----------------------------------------------------
+# Built locally by `nebo_alert init`; anyone can rebuild it from OSM.
+nebo_alert.db
+nebo_alert.db.tmp
+# The OSM map (~850 MB): downloaded by init, kept only with --keep-map
+*.osm.pbf
+
+# --- Python -------------------------------------------------------------
+__pycache__/
+*.py[cod]
+build/
+dist/
+*.egg-info/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Tool caches (pylint, mypy, pytest, ruff, coverage)
+.pylint.d/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- Secrets / local config ---------------------------------------------
+# API tokens for threat data sources will live here
+.env
+.env.*
+
+# --- Editors / IDEs -----------------------------------------------------
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.#*
+
+# --- AI agents: local, per-machine settings -----------------------------
+.claude/settings.local.json

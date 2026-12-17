@@ -1,0 +1,101 @@
+# nebo_alert
+
+> **Status: pre-alpha (0.1.0).** Only the first stage works: a local
+> gazetteer of Ukrainian settlements. Threat tracking and alerts are not
+> there yet — see [SPEC.md](SPEC.md).
+
+`nebo_alert` is meant to be a personal early warning for fast air
+threats — jet-powered Shaheds, cruise and ballistic missiles — near one
+location. Sirens sound most of the time; the goal is a loud push only
+when a target is actually heading your way, so you get behind two walls
+first and read the details after.
+
+It is one more pair of eyes, **not a replacement for the official air
+raid alert**. If it stays silent, that does not mean the sky is clear:
+the data source may be down, the network may be gone, or a target may
+not have been reported.
+
+## What works now
+
+A local gazetteer built from OpenStreetMap: every settlement of Ukraine
+with its region, district and community, searchable by any part of its
+current or old name.
+
+```
+$ pipenv run nebo_alert locate красний лиман
+Ukraine
+├── Донецька область
+│   ├── Краматорський район › Лиманська міська громада
+│   │   └── Лиман town (alias: красний лиман)  48.98013 37.81680
+│   └── Покровський район › Мирноградська міська громада
+│       └── Красний Лиман village  48.34062 37.23578
+└── Луганська область › Алчевський район › Зимогір'ївська міська громада
+    └── Красний Лиман village  48.72661 38.96762
+```
+
+## Requirements
+
+- Linux, Python 3.10+, [pipenv](https://pipenv.pypa.io/).
+- ~1 GB of free disk space and some patience for the first `init`: it
+  downloads the OSM map of Ukraine (~850 MB).
+
+## Install
+
+```sh
+git clone <repo-url> nebo_alert && cd nebo_alert
+export PIPENV_VENV_IN_PROJECT=1
+pipenv install
+pipenv run nebo_alert init
+```
+
+`PIPENV_VENV_IN_PROJECT=1` makes pipenv keep the environment in `.venv`
+inside the project instead of a global directory; put it in your shell
+config once. `pipenv install` creates `.venv` and installs the exact
+versions from `Pipfile.lock`.
+
+`init` downloads the map into the project directory, builds
+`nebo_alert.db` there and deletes the map. A broken download resumes where it stopped — just run
+`init` again. To rebuild the database later, delete `nebo_alert.db` and
+run `init` again.
+
+## Commands
+
+Run them as `pipenv run nebo_alert COMMAND`, or open `pipenv shell` once
+and use `./nebo_alert.py COMMAND`.
+
+| Command | What it does |
+|---|---|
+| `nebo_alert init [--keep-map]` | Build the database if it is missing. `--keep-map` keeps the map, so the next init skips the download. |
+| `nebo_alert locate NAME[, filter, ...]` | Settlements whose name contains `NAME`, as a tree with coordinates. Filters narrow by region, district or community name. |
+| `nebo_alert distance NAME1 NAME2` | Straight-line distance in km. Quote names with spaces. |
+
+In a terminal, a tree that does not fit the screen is collapsed and you
+walk down by number (Enter goes back, `q` quits). Piped output is
+always printed in full.
+
+## Data
+
+Settlement data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
+contributors, available under the Open Database License, downloaded from
+[Geofabrik](https://download.geofabrik.de/).
+
+## Development
+
+```sh
+pipenv install --dev    # adds the dev tools (pylint)
+pipenv run lint         # pylint must say 10.00/10
+```
+
+VS Code finds `.venv` by itself and uses it for running, linting and
+its terminal. Add a dependency with `pipenv install PACKAGE`: it updates
+`Pipfile` and `Pipfile.lock` together. `.venv` is in `.gitignore`.
+
+## Contributing
+
+See [AUTHORS.md](AUTHORS.md) (who and how) and
+[AGENTS.md](AGENTS.md) (technical rules).
+
+## License
+
+GNU General Public License v3.0 — see [LICENSE](LICENSE).
+Authors — see [AUTHORS.md](AUTHORS.md).
