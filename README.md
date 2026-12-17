@@ -1,6 +1,6 @@
 # nebo_alert
 
-> **Status: pre-alpha (0.1.0).** Only the first stage works: a local
+> **Status: pre-alpha.** Only the first stage works: a local
 > gazetteer of Ukrainian settlements. Threat tracking and alerts are not
 > there yet — see [SPEC.md](SPEC.md).
 
@@ -42,7 +42,8 @@ Ukraine
 ## Install
 
 ```sh
-git clone <repo-url> nebo_alert && cd nebo_alert
+git clone https://github.com/g3ar/nebo_alert.git
+cd nebo_alert
 pipenv install
 pipenv run nebo_alert init
 ```
@@ -80,17 +81,6 @@ is always printed in full.
 Settlement data © [OpenStreetMap](https://www.openstreetmap.org/copyright)
 contributors, available under the Open Database License, downloaded from
 [Geofabrik](https://download.geofabrik.de/).
-
-## Development
-
-```sh
-pipenv install --dev    # adds the dev tools (pylint)
-pipenv run lint         # pylint must say 10.00/10
-```
-
-VS Code finds `.venv` by itself and uses it for running, linting and
-its terminal. Add a dependency with `pipenv install PACKAGE`: it updates
-`Pipfile` and `Pipfile.lock` together. `.venv` is in `.gitignore`.
 
 ## Contributing
 

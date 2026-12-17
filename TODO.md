@@ -4,6 +4,12 @@ Things we agreed to postpone. Not a plan, not a promise — a parking
 lot. When an item is picked up, move the decision into `SPEC.md`
 and remove it from here.
 
+## Secrets
+- [ ] Load `.secrets` into the environment at startup if the file
+      exists (e.g. python-dotenv, not overriding variables already
+      set): pipenv reads only `.env` by itself. Do it together with the
+      first threat source that needs an API token.
+
 ## Gazetteer
 - [ ] Alternative map source if Geofabrik stays slow (~1 MB/s per
       connection): geo2day.com has a full Ukraine extract, but its

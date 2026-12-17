@@ -1,4 +1,4 @@
-# nebo_alert — Specification (draft)
+# nebo_alert — Specification
 
 Source of truth for design decisions. Discussion happens in any
 language; this file, the code and all docs are in English.
@@ -127,9 +127,10 @@ Without it there is no geocoding of names from official posts.
     with the whole file, so "already downloaded" is decided by
     comparing sizes, not by HTTP 416;
   - settlements: nodes `place=city|town|village|hamlet`;
-  - names: `name`, `name:uk`, `old_name`, `alt_name` (old names are
-    searchable too); variants without a single Cyrillic letter are
-    dropped — Latin `alt_name`s in OSM are random transliterations;
+  - names: `name`, `old_name`, `alt_name` and their `:uk` variants
+    (old names are searchable too); variants without a single Cyrillic
+    letter are dropped — Latin `alt_name`s in OSM are random
+    transliterations;
   - one admin code, one settlement: if OSM has a settlement mapped twice
     with the same code, the first one is kept;
   - region, district and community come from the admin code (КАТОТТГ,

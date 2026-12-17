@@ -17,6 +17,7 @@ How the code in app/ is laid out (read in this order):
     db.py         the SQLite database: schema, writing, name form
     search.py     finding settlements by part of a name
     tree.py       showing results as a region > district > community tree
+    picker.py     interactive search over that tree in a terminal
     geo.py        distances on the Earth's surface
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)

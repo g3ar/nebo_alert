@@ -31,9 +31,12 @@ from rich import get_console
 from rich.progress import (BarColumn, DownloadColumn, Progress, TextColumn,
                            TimeRemainingColumn, TransferSpeedColumn)
 
+from app import __version__
+
 # Public servers (OSM ones in particular) ask clients to identify
 # themselves; some refuse requests without a User-Agent.
-UA = {"User-Agent": "nebo_alert/0.1 (personal script, one-time import)"}
+UA = {"User-Agent": f"nebo_alert/{__version__} "
+                    "(personal script, one-time import)"}
 MAX_WAIT = 128  # the longest pause between retries, s
 CHUNK = 1 << 20  # download in 1 MB pieces: progress moves, memory stays low
 
