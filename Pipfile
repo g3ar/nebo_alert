@@ -16,10 +16,12 @@ textual = ">=1"
 
 [dev-packages]
 pylint = "*"
+pytest = "*"
 
 # Paths are relative to the repo root, so run these from there.
 # $PIPENV_PROJECT_DIR is not used: pipenv expands it in scripts only
 # since 2026.6.1, and Debian stable ships an older pipenv.
 [scripts]
 nebo_alert = "python nebo_alert.py"
-lint = "pylint app nebo_alert.py"
+lint = "pylint app nebo_alert.py test_nebo_alert.py"
+test = "pytest -q test_nebo_alert.py"

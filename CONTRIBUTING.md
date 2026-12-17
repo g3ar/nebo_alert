@@ -13,8 +13,9 @@
 - Development setup:
 
   ```sh
-  pipenv install --dev    # adds the dev tools (pylint)
+  pipenv install --dev    # adds the dev tools (pylint, pytest)
   pipenv run lint         # pylint must say 10.00/10
+  pipenv run test         # all tests must pass
   ```
 
   VS Code finds `.venv` by itself and uses it for running, linting and

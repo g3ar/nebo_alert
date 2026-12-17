@@ -84,6 +84,9 @@ Not used:
   `pipenv run nebo_alert ...` (a Pipfile script) or `./nebo_alert.py`
   inside `pipenv shell`. It only starts the command line; it doesn't
   manage the environment.
+- Tests: pytest, one file `test_nebo_alert.py` in the repo root, run
+  as `pipenv run test`. They use a tiny database written into a
+  temporary directory, never the real one or the network.
 - Storage: SQLite — points, tracks, alert state, gazetteer.
 - The database file and helper files live in the repo root.
 - Code: one package `app/`, one module per concern:

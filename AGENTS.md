@@ -41,8 +41,9 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
   directory is `app/` (an internal import name nobody types).
 - **Layout (KISS):** the code is one package, `app/`, one
   module per concern (see `SPEC.md`, "Implementation"), plus the thin
-  entry point `nebo_alert.py` in the repo root; everything else (docs,
-  `Pipfile`, the database) lives flat in the repo root. No `docs/`,
+  entry point `nebo_alert.py` and the tests `test_nebo_alert.py` in the
+  repo root; everything else (docs, `Pipfile`, the database) lives flat
+  in the repo root. No `docs/`,
   `src/`, sub-packages or other nested directories.
 - **Scripts hold only their own logic.** Environment and dependency
   handling (creating or switching virtualenvs, installing packages)
@@ -75,12 +76,14 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
   (VS Code) pick it up by that name; don't put it anywhere else and
   don't commit editor settings for it.
 - Run the tool with `pipenv run nebo_alert ...`, or `./nebo_alert.py`
-  inside `pipenv shell`. Lint with `pipenv run lint`.
+  inside `pipenv shell`. Lint with `pipenv run lint`, test with
+  `pipenv run test`.
 
 ## Before you say "done"
 1. `pipenv run lint` → 10.00/10.
-2. `pipenv run nebo_alert --help` runs.
-3. `SPEC.md` updated if behaviour changed.
+2. `pipenv run test` passes; new behaviour comes with its tests.
+3. `pipenv run nebo_alert --help` runs.
+4. `SPEC.md` updated if behaviour changed.
 
 ## Versioning
 - Version lives in `__version__` in `app/__init__.py`.
