@@ -1,17 +1,19 @@
-"""Watching: poll the threat sources and store their points.
+"""Watching: poll the sources, reconcile, store, show the nearest.
 
-`nebo_alert watch` runs for hours. Each source is polled in its own
-thread, once per 30 s: a source that is slow or down (its retries can
-take minutes) then never holds up the other. A failure that outlives
-the retries is printed and the thread tries again at the next round
-instead of dying: one bad minute must not end a night of watching.
+`nebo_alert watch` runs for hours, in three kinds of threads:
 
-Every round asks a source object for its normalized points (the
-classes in app/sources/; this module knows nothing of their formats),
-stores the new ones and deletes the targets older
-than a day (db.add_points, db.prune_points). Computing the threat
-from these points and alerting is the next stage; for now a round
-prints one line when something new arrived.
+- one poller per source, once per 30 s: fetches and normalizes (the
+  classes in app/sources/) and puts the points on a queue. A slow or
+  dead source (its retries can take minutes) never holds up another;
+  a failure that outlives the retries is shown and the poller tries
+  again next round instead of dying.
+- one writer: takes the queue in order and hands it to the tracker,
+  which checks the points, attaches them to our targets and stores
+  them. One writer, so two sources never match targets at once.
+- the main thread: in a terminal, redraws the nearest targets from
+  the database every few seconds (view.py).
+
+Computing the threat and alerting is the next stage.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -28,69 +30,103 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
+import queue
 import threading
 import time
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Optional
 
 import requests
 from rich import get_console
+from rich.live import Live
 
-from app import db
+from app import db, view
 from app.sources import SOURCES
+from app.tracker import Tracker
 
 INTERVAL_S = 30  # one request per source per 30 s (SPEC.md)
+REDRAW_S = 5     # how often the screen is rebuilt from the database
 
 console = get_console()
 
 
-def round_once(conn, source):
-    """Poll one source once and store its points.
-
-    Returns the line to print, or None when nothing new arrived.
-    """
-    points = source.points()
-    now = int(time.time())
-    new = db.add_points(conn, source.name, points, now)
-    pruned = db.prune_points(conn, now)
-    if not new and not pruned:
-        return None
-    targets = len({p.target for p in points})
-    line = f"{time.strftime('%H:%M:%S')} {source.host}: {targets} " \
-           f"targets, {new} new points"
-    return line + (f", {pruned} old deleted" if pruned else "")
+@dataclass
+class Status:
+    """How a source is doing, for the screen. Each field is written by
+    one thread only (poller or writer), read by the main thread."""
+    host: str
+    ok_at: Optional[int] = None   # when it last answered
+    error: Optional[str] = None   # why the last try failed, if it did
+    new: int = 0                  # points stored this run
+    rejected: Counter = field(default_factory=Counter)
 
 
-def poll(source_class, db_path, stop):
-    """Poll one source every INTERVAL_S until stop is set."""
-    conn = db.connect(db_path)
-    source = source_class(db.area_centres(conn))
+def poll(source, inbox, status, stop):
+    """Fetch source every INTERVAL_S until stop; points go to inbox."""
     while not stop.is_set():
         try:
-            line = round_once(conn, source)
-            if line:
-                console.print(line)
+            points = source.points()
+            now = int(time.time())
+            inbox.put((source.name, points, now))
+            status.ok_at, status.error = now, None
         except requests.RequestException as exc:
-            console.print(f"[red]{source.host}: {exc}[/]; next try in "
-                          f"{INTERVAL_S}s")
+            status.error = type(exc).__name__
         except (KeyError, TypeError, ValueError) as exc:
-            # The source changed its format or sent garbage: say so,
+            # The source changed its format or sent garbage: show it,
             # keep watching, the next response may be fine again.
-            console.print(f"[red]{source.host}: unexpected response "
-                          f"({type(exc).__name__}: {exc})[/]")
+            status.error = f"unexpected response ({type(exc).__name__})"
         stop.wait(INTERVAL_S)
-    conn.close()
 
 
-def run(db_path):
-    """Poll every source until Ctrl+C."""
-    stop = threading.Event()
-    hosts = ", ".join(c.url.split("/")[2] for c in SOURCES)
-    console.print(f"polling {hosts} every {INTERVAL_S}s; Ctrl+C to stop")
-    threads = [threading.Thread(target=poll, args=(c, db_path, stop),
-                                daemon=True) for c in SOURCES]
+def write(conn, inbox, statuses, stop):
+    """Feed the tracker from inbox until stop."""
+    tracker = Tracker(conn, int(time.time()))
+    while not stop.is_set():
+        try:
+            name, points, received_at = inbox.get(timeout=1)
+        except queue.Empty:
+            continue
+        new, rejected = tracker.add(name, points, received_at)
+        statuses[name].new += new
+        statuses[name].rejected.update(rejected)
+
+
+def run(db_path, home):
+    """Watch for home (a search.Match) until Ctrl+C."""
+    conn = db.connect(db_path)
+    centres = db.area_centres(conn)
+    stop, inbox = threading.Event(), queue.Queue()
+    sources = [cls(centres) for cls in SOURCES]
+    statuses = {s.name: Status(s.host) for s in sources}
+    # The writer gets its own connection: sqlite3 connections stay in
+    # the thread that made them.
+    threads = [threading.Thread(target=poll, daemon=True,
+                                args=(s, inbox, statuses[s.name], stop))
+               for s in sources]
+    threads.append(threading.Thread(
+        target=lambda: write(db.connect(db_path), inbox, statuses, stop),
+        daemon=True))
     for t in threads:
         t.start()
     try:
-        while any(t.is_alive() for t in threads):
-            time.sleep(1)
+        if console.is_terminal:
+            show(conn, home, statuses)
+        else:
+            # No screen to redraw: just collect (see TODO.md, "Watch").
+            while True:
+                time.sleep(REDRAW_S)
     except KeyboardInterrupt:
         stop.set()  # threads are daemons: a pending request doesn't wait
+
+
+def show(conn, home, statuses):
+    """Redraw the screen every REDRAW_S, forever."""
+    screen = view.Screen(conn, home)
+
+    def frame():
+        return screen.draw(statuses, int(time.time()), console.height)
+    with Live(frame(), console=console, auto_refresh=False) as live:
+        while True:
+            time.sleep(REDRAW_S)
+            live.update(frame(), refresh=True)

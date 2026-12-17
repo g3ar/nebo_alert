@@ -31,13 +31,15 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import asyncio
 import io
 import sqlite3
+from types import SimpleNamespace
 
 import pytest
 import requests
 from rich.console import Console
 from typer.testing import CliRunner
 
-from app import cli, db, geo, net, osm, picker, search, tree, watch
+from app import (cli, db, geo, motion, net, osm, picker, search, tracker,
+                 tree, view, watch)
 from app.sources import Mapa, Neptun, Point
 
 # Admin code prefix -> name, as osm.read_pbf() returns them: two
@@ -443,60 +445,169 @@ def test_parse_mapa():
     assert source.warned == set()
 
 
-def test_add_points_skips_repeats(conn):
-    """A source repeats its picture: the same point is stored once."""
-    points = Mapa({}).parse(MAPA)
-    assert db.add_points(conn, "mapa", points, T0 + 5) == 1
-    assert db.add_points(conn, "mapa", points, T0 + 35) == 0
-    assert db.add_points(conn, "other", points, T0 + 35) == 1
-    assert conn.execute("SELECT received_at FROM points "
-                        "WHERE source = 'mapa'").fetchall() == [(T0 + 5,)]
+def make_tracker(conn, now=T0):
+    """A tracker on the small database."""
+    return tracker.Tracker(conn, now)
 
 
-def test_prune_points_by_target(conn):
-    """A target goes a day after its last point, all points at once."""
-    old = [Point("a", "drone", T0 + i, 50, 30, None) for i in range(3)]
-    db.add_points(conn, "s", old, T0)
-    db.add_points(conn, "s", [Point("b", "drone", T0 + db.KEEP_S, 50, 30,
-                                    None)], T0)
-    assert db.prune_points(conn, T0 + 2 + db.KEEP_S) == 0
-    assert db.prune_points(conn, T0 + 3 + db.KEEP_S) == 3
-    assert conn.execute("SELECT target FROM points").fetchall() == [("b",)]
+def drone(sid, t, lat, lon, **kw):
+    """A source point of a drone; heading= and type_= are optional."""
+    return Point(sid, kw.get("type_", "drone"), t, lat, lon,
+                 kw.get("heading"))
 
 
-def test_round_once(conn, monkeypatch):
-    """One round stores new points, then has nothing to say."""
-    monkeypatch.setattr(net, "get_json", lambda url: NEPTUN)
-    source = Neptun(db.area_centres(conn))
-    line = watch.round_once(conn, source)
-    assert line.endswith("neptun.in.ua: 3 targets, 5 new points")
-    assert watch.round_once(conn, source) is None
+def test_tracker_rejects_bad_points(conn):
+    """Outside the map, too old, from the future, impossible jumps."""
+    tr = make_tracker(conn)
+    new, rejected = tr.add("s", [
+        drone("a", T0, 10.0, 30.0),                       # outside
+        drone("b", T0 - tracker.MAX_AGE_S - 1, 50, 30),   # too old
+        drone("c", T0 + 600, 50, 30),                     # future
+        drone("d", T0, 50.0, 30.0),
+        drone("d", T0 + 60, 52.0, 30.0),  # 220 km in a minute
+        drone("d", T0 + 120, 50.1, 30.0),
+    ], T0 + 120)
+    assert new == 2
+    assert rejected == {"outside the map": 1, "too old": 1,
+                        "in the future": 1, "impossible jump": 1}
 
 
-def test_poll_survives_errors(conn, db_path, monkeypatch):
-    """A dead source or a garbled answer doesn't stop the thread."""
-    garbled = {"threats": [{"type": "uav", "status": "active"}]}  # no id
-    answers = iter([requests.ConnectionError("down"), garbled, NEPTUN])
-    stop = watch.threading.Event()
+def test_tracker_skips_repeats(conn):
+    """A source repeats its picture: stored once, rejections counted
+    once."""
+    tr = make_tracker(conn)
+    batch = [drone("a", T0, 50.0, 30.0), drone("b", T0, 10.0, 30.0)]
+    assert tr.add("s", batch, T0 + 5) == (1, {"outside the map": 1})
+    assert tr.add("s", batch, T0 + 35) == (0, {})
+    assert conn.execute("SELECT COUNT(*) FROM points").fetchone() == (1,)
 
-    def get_json(_url):
+
+def test_tracker_matches_sources(conn):
+    """Another source's report nearby joins the target and refines its
+    type; a far one, or a crossing heading, is a target of its own."""
+    tr = make_tracker(conn)
+    tr.add("neptun", [drone("n1", T0, 50.0, 30.0, heading=90)], T0)
+    tr.add("mapa", [drone("m1", T0 + 30, 50.05, 30.05, heading=100,
+                          type_="jet_drone"),
+                    drone("m2", T0 + 30, 49.0, 30.0),
+                    drone("m3", T0 + 30, 50.0, 30.01, heading=270)], T0 + 30)
+    rows = conn.execute(
+        "SELECT p.source_id, t.id, t.type FROM points p "
+        "JOIN targets t ON t.id = p.target_id ORDER BY p.source_id"
+        ).fetchall()
+    ids = {sid: tid for sid, tid, _ in rows}
+    assert ids["n1"] == ids["m1"]
+    assert len({ids["n1"], ids["m2"], ids["m3"]}) == 3
+    assert dict((sid, t) for sid, _, t in rows)["n1"] == "jet_drone"
+
+
+def test_tracker_restart(conn):
+    """A new tracker (after a restart) attaches the same source id to
+    the same target and skips what was already stored."""
+    make_tracker(conn).add("s", [drone("a", T0, 50.0, 30.0)], T0)
+    tr = make_tracker(conn, T0 + 60)
+    assert tr.add("s", [drone("a", T0, 50.0, 30.0),
+                        drone("a", T0 + 60, 50.01, 30.0)], T0 + 60) == \
+        (1, {})
+    assert conn.execute("SELECT COUNT(DISTINCT target_id), COUNT(*) "
+                        "FROM points").fetchone() == (1, 2)
+
+
+def test_tracker_prunes_after_a_day(conn):
+    """A target goes a day after its last point, with its points."""
+    tr = make_tracker(conn)
+    tr.add("s", [drone("a", T0, 50.0, 30.0), drone("a", T0 + 9, 50, 30)],
+           T0 + 10)
+    tr.add("s", [], T0 + 9 + db.KEEP_S)
+    assert conn.execute("SELECT COUNT(*) FROM targets").fetchone() == (1,)
+    tr.add("s", [], T0 + 10 + db.KEEP_S)
+    assert conn.execute("SELECT COUNT(*) FROM targets").fetchone() == (0,)
+    assert conn.execute("SELECT COUNT(*) FROM points").fetchone() == (0,)
+
+
+def test_motion_regression():
+    """Points flying east at ~450 km/h towards home, west of it."""
+    rows = [(T0 + i * 60, 50.0, 29.0 + i * 0.0975, None)
+            for i in range(5)]  # 0.0975 deg of longitude ~ 7 km here
+    m = motion.motion(50.0, 30.0, rows)
+    assert m.speed == pytest.approx(419, abs=5)
+    assert m.heading == pytest.approx(90, abs=1)
+    assert m.closing is True
+    assert m.distance == pytest.approx(43.6, abs=1)
+
+
+def test_motion_single_point_and_still():
+    """One point: the source's heading decides; a scatter around one
+    place has no heading."""
+    m = motion.motion(50.0, 30.0, [(T0, 50.0, 29.0, 270.0)])
+    assert m.speed is None and m.closing is False
+    rows = [(T0, 50.0, 29.0, None), (T0 + 600, 50.0, 29.001, None)]
+    m = motion.motion(50.0, 30.0, rows)
+    assert m.heading is None and m.closing is None
+
+
+def test_nearest(conn):
+    """The nearest settlement and its district (or region)."""
+    nearest = search.Nearest(conn)
+    m, km = nearest.find(50.02, 30.0)
+    assert (m.name, nearest.district(m)) == ("Mykolaivka", "North district")
+    assert km == pytest.approx(2.2, abs=0.1)
+    m, _ = nearest.find(48.0, 35.3)
+    assert nearest.district(m) == "Beta region"
+    assert nearest.find(44.0, 25.0) is None  # nothing within 2 degrees
+    text = view.position(nearest, 48.0, 35.3).plain
+    assert text == "22 km E of Mykolaivka, Beta region"
+
+
+def test_screen(conn):
+    """Nearest first, far ones left out, rows fitted to the height."""
+    tr = make_tracker(conn)
+    tr.add("s", [drone("far", T0, 50.0, 36.0), drone("b", T0, 50.0, 30.5),
+                 drone("a", T0, 50.0, 30.2), drone("c", T0, 50.0, 31.0)],
+           T0)
+    home = search.search(conn, "mykolaivka", ["oak"])[0][0]
+    status = {"s": watch.Status("example.org", ok_at=T0)}
+    text = text_of(view.Screen(conn, home).draw(status, T0 + 60, 8))
+    assert "example.org ok 1m ago" in text
+    assert text.index("14 km") < text.index("36 km")
+    assert "72 km" not in text and "1 more within 300 km" in text
+    # The nearest is the Mykolaivka of Elm community, NW of the target.
+    assert "13 km SE of Mykolaivka, North district" in text
+
+
+def flaky_source(answers, stop):
+    """A source whose answers are given in advance: a list of points,
+    or an exception to raise; the last answer stops the poller."""
+    answers = iter(answers)
+
+    def points():
         answer = next(answers)
         if isinstance(answer, Exception):
             raise answer
-        if answer is NEPTUN:
-            stop.set()  # the third round is the last
+        stop.set()
         return answer
-    monkeypatch.setattr(net, "get_json", get_json)
+    return SimpleNamespace(name="flaky", host="flaky.example",
+                           points=points)
+
+
+def test_poll_survives_errors(monkeypatch):
+    """A dead source or a garbled answer doesn't stop the poller."""
     monkeypatch.setattr(watch, "INTERVAL_S", 0)
-    watch.poll(Neptun, db_path, stop)
-    assert conn.execute("SELECT COUNT(*) FROM points").fetchone() == (5,)
+    stop, inbox = watch.threading.Event(), watch.queue.Queue()
+    status = watch.Status("flaky.example")
+    source = flaky_source([requests.ConnectionError("down"),
+                           KeyError("id"), []], stop)
+    watch.poll(source, inbox, status, stop)
+    assert inbox.get_nowait()[:2] == ("flaky", [])
+    assert status.error is None and status.ok_at
 
 
 def test_cli_watch(run, monkeypatch):
-    """watch resolves the settlement, then starts polling."""
+    """watch resolves the settlement, then starts watching it."""
     started = []
-    monkeypatch.setattr(cli.watching, "run", started.append)
+    monkeypatch.setattr(cli.watching, "run",
+                        lambda path, home: started.append((path, home)))
     result = run("watch", "lyman", ",", "south")
     assert result.exit_code == 0 and "Lyman" in result.output
-    assert started == [db.DB_PATH]
+    assert started[0][0] == db.DB_PATH and started[0][1].name == "Lyman"
     assert run("watch").exit_code == 1  # no terminal: NAME is required

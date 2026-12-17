@@ -165,7 +165,8 @@ def watch(words: list[str] = typer.Argument(None, metavar="[NAME]",
 
     The settlement is picked as in locate: a name that matches none or
     several opens the interactive search (so does no NAME at all).
-    Runs until Ctrl+C, storing the threat points as they arrive.
+    Runs until Ctrl+C: polls the threat sources, stores the checked
+    targets and shows the nearest ones, redrawn every few seconds.
     """
     conn = open_db()
     query = " ".join(words or [])
@@ -175,4 +176,4 @@ def watch(words: list[str] = typer.Argument(None, metavar="[NAME]",
     home = resolve(conn, query) if query else pick(conn, query)
     show_one(conn, home)
     conn.close()
-    watching.run(db.DB_PATH)
+    watching.run(db.DB_PATH, home)

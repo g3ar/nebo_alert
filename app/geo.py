@@ -34,3 +34,28 @@ def haversine_km(lat1, lon1, lat2, lon2):
     a = (math.sin(dp / 2) ** 2
          + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2)
     return 2 * EARTH_RADIUS_KM * math.asin(math.sqrt(a))
+
+COMPASS = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+
+
+def to_km(lat0, lon0, lat, lon):
+    """(east, north) km of a point from (lat0, lon0) on a flat map.
+
+    An equirectangular projection centred on the home point: within a
+    few hundred km it errs by well under a percent, far less than the
+    positions themselves, and it turns motion into plain x/y lines.
+    """
+    k = math.pi / 180 * EARTH_RADIUS_KM
+    return ((lon - lon0) * k * math.cos(math.radians(lat0)),
+            (lat - lat0) * k)
+
+
+def bearing(east, north):
+    """Direction of the vector (east, north), degrees clockwise from
+    north, 0 <= result < 360."""
+    return math.degrees(math.atan2(east, north)) % 360
+
+
+def compass(deg):
+    """The 8-point compass name of a direction in degrees."""
+    return COMPASS[round(deg / 45) % 8]

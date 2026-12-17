@@ -6,7 +6,9 @@ That is why there are no migrations or update dates here.
 
 One database holds everything, in separate tables: the gazetteer
 (areas, settlements, names), written once by init, and the live
-threat points (points), which watching adds and prunes as it runs.
+threats (targets and their points), which watching adds and prunes
+as it runs. Only checked and reconciled data gets there: a target is
+ours, not a source's (see tracker.py).
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -52,11 +54,17 @@ CREATE TABLE names (
     name          TEXT NOT NULL,  -- normalized: official, old, variants
     settlement_id INTEGER NOT NULL
 );
+CREATE TABLE targets (
+    id        INTEGER PRIMARY KEY,
+    type      TEXT NOT NULL,     -- the most specific class reported:
+                                 -- jet_drone, piston_drone, drone,
+                                 -- cruise, ballistic, bomb, unknown
+    last_seen INTEGER NOT NULL   -- unix time of its latest point
+);
 CREATE TABLE points (
-    source      TEXT NOT NULL,     -- where the point came from
-    target      TEXT NOT NULL,     -- the source's id of the target
-    type        TEXT NOT NULL,     -- jet_drone, piston_drone, drone,
-                                   -- cruise, ballistic, bomb, unknown
+    target_id   INTEGER NOT NULL,  -- our target (targets.id)
+    source      TEXT NOT NULL,     -- who reported this point
+    source_id   TEXT NOT NULL,     -- the source's id of the target
     observed_at INTEGER NOT NULL,  -- unix time the target was there
     received_at INTEGER NOT NULL,  -- unix time we got it: data age
     lat         REAL NOT NULL,
@@ -84,17 +92,17 @@ def norm_name(s):
                     .split())
 
 
-# A target's points are kept for a day after its last point: enough to
-# look back at an attack, small enough to never need an index.
+# A target and its points are kept for a day after its last point:
+# enough to look back at an attack, small enough to need no index.
 KEEP_S = 24 * 3600
 
 
 def connect(path=DB_PATH):
     """Open the database (it must exist: see cli.open_db).
 
-    Every source is polled in its own thread with its own connection;
-    the timeout lets one wait for the other's write instead of failing
-    with "database is locked".
+    Watching writes from one thread and reads from another, each with
+    its own connection; the timeout lets the reader wait out a write
+    instead of failing with "database is locked".
     """
     return sqlite3.connect(path, timeout=30)
 
@@ -113,34 +121,55 @@ def area_centres(db):
     return {norm_name(name): (lat, lon) for name, lat, lon in rows}
 
 
-def add_points(db, source, points, received_at):
-    """Store the points not stored yet; returns how many were new.
-
-    Sources repeat their whole picture on every poll, so a point
-    already stored (same source, target and time) is skipped.
-    """
-    new = 0
-    for p in points:
-        cur = db.execute(
-            "INSERT INTO points(source, target, type, observed_at, "
-            "received_at, lat, lon, heading) "
-            "SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS ("
-            "SELECT 1 FROM points WHERE source = ? AND target = ? "
-            "AND observed_at = ?)",
-            (source, p.target, p.type, p.observed_at, received_at,
-             p.lat, p.lon, p.heading, source, p.target, p.observed_at))
-        new += cur.rowcount
-    db.commit()
-    return new
+def new_target(db, type_, last_seen):
+    """Add a target; returns its id."""
+    return db.execute("INSERT INTO targets(type, last_seen) VALUES(?, ?)",
+                      (type_, last_seen)).lastrowid
 
 
-def prune_points(db, now):
-    """Delete the targets last seen more than KEEP_S ago, all their
-    points at once; returns the number of points deleted."""
-    cur = db.execute(
-        "DELETE FROM points WHERE (source, target) IN ("
-        "SELECT source, target FROM points GROUP BY source, target "
-        "HAVING MAX(observed_at) < ?)", (now - KEEP_S,))
+def update_target(db, target_id, type_, last_seen):
+    """Store a target's refined type and its latest time."""
+    db.execute("UPDATE targets SET type = ?, last_seen = ? WHERE id = ?",
+               (type_, last_seen, target_id))
+
+
+def add_point(db, target_id, source, p, received_at):
+    """Store point p (a sources.Point) of a target. Repeats are the
+    caller's to skip (tracker.Tracker knows what each source sent)."""
+    db.execute(
+        "INSERT INTO points(target_id, source, source_id, observed_at, "
+        "received_at, lat, lon, heading) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
+        (target_id, source, p.target, p.observed_at, received_at, p.lat,
+         p.lon, p.heading))
+
+
+def recent_targets(db, since):
+    """Targets seen at or after since: {id: (type, last_seen)}."""
+    rows = db.execute("SELECT id, type, last_seen FROM targets "
+                      "WHERE last_seen >= ?", (since,))
+    return {i: (t, last) for i, t, last in rows}
+
+
+def target_points(db, since):
+    """Points observed at or after since, for targets seen since then:
+    {target id: [(observed_at, lat, lon, heading, source, source_id)]},
+    each list in time order."""
+    out = {}
+    for row in db.execute(
+            "SELECT target_id, observed_at, lat, lon, heading, source, "
+            "source_id FROM points WHERE observed_at >= ? "
+            "ORDER BY observed_at", (since,)):
+        out.setdefault(row[0], []).append(row[1:])
+    return out
+
+
+def prune(db, now):
+    """Delete the targets last seen more than KEEP_S ago, with all
+    their points; returns the number of targets deleted."""
+    cutoff = now - KEEP_S
+    db.execute("DELETE FROM points WHERE target_id IN ("
+               "SELECT id FROM targets WHERE last_seen < ?)", (cutoff,))
+    cur = db.execute("DELETE FROM targets WHERE last_seen < ?", (cutoff,))
     db.commit()
     return cur.rowcount
 

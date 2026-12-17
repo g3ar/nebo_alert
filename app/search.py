@@ -1,9 +1,14 @@
-"""Finding settlements by part of a name.
+"""Finding settlements: by part of a name, or nearest to a point.
 
 Search is a plain substring match over every stored name variant: a
 three-letter query finds every settlement with those letters anywhere
 in any of its names. A full scan of ~33 k short strings takes
 milliseconds, so there is no index and no fancy matching to maintain.
+
+Nearest names where a target is now ("12 km NE of Широке"). It runs
+for every target on every redraw of the watch screen, so it keeps the
+settlements in memory on a coarse grid and looks only at the cells
+around the point.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -22,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 from collections import namedtuple
 
+from app import geo
 from app.db import norm_name
 
 # One found settlement. alias is the old/alternative name that matched,
@@ -89,3 +95,58 @@ def search(db, query, filters=()):
         return all(any(f in n for n in names) for f in filters)
 
     return [m for m in found.values() if passes(m)], areas
+
+
+class Nearest:
+    """The settlement nearest to a point, from an in-memory grid.
+
+    Hamlets are left out: a target "near" a hamlet nobody has heard of
+    says little, the nearest village or town says where it is.
+    """
+    CELL_DEG = 0.2   # grid cell: ~22 km north-south, ~14 km east-west
+    MAX_RING = 10    # look up to ~2 degrees away (launch areas abroad)
+
+    def __init__(self, db):
+        self.areas = load_areas(db)
+        self.grid = {}
+        for row in db.execute(
+                "SELECT id, name, type, lat, lon, area_id "
+                "FROM settlements WHERE type != 'hamlet'"):
+            m = Match(*row, None)
+            self.grid.setdefault(self.cell(m.lat, m.lon), []).append(m)
+
+    def cell(self, lat, lon):
+        """The grid cell of a point."""
+        return int(lat // self.CELL_DEG), int(lon // self.CELL_DEG)
+
+    def ring(self, centre, r):
+        """Settlements in the cells exactly r cells from centre."""
+        ci, cj = centre
+        for i in range(ci - r, ci + r + 1):
+            for j in range(cj - r, cj + r + 1):
+                if max(abs(i - ci), abs(j - cj)) == r:
+                    yield from self.grid.get((i, j), ())
+
+    def find(self, lat, lon):
+        """(Match, km) of the nearest settlement, or None if there is
+        none within MAX_RING cells.
+
+        The first ring with any settlement may still miss a nearer one
+        just across the next ring's border, so one more ring is read.
+        """
+        centre, found = self.cell(lat, lon), []
+        for r in range(self.MAX_RING + 1):
+            found.extend(self.ring(centre, r))
+            if found:
+                found.extend(self.ring(centre, r + 1))
+                break
+        if not found:
+            return None
+        return min(((m, geo.haversine_km(lat, lon, m.lat, m.lon))
+                    for m in found), key=lambda x: x[1])
+
+    def district(self, match):
+        """The name of the settlement's district, or of its region if
+        it has no district (Kyiv, Sevastopol)."""
+        chain = path(self.areas, match.area_id)
+        return self.areas[chain[min(1, len(chain) - 1)]][0]

@@ -76,11 +76,11 @@ Not used:
    (e.g. "ballistic threat" for a region or community) is placed at the
    centre of that area, as its potential target; an area without a
    known centre gives no point. Every source has its own format, so
-   only the normalized points are stored (table `points`, see "Live
-   data"); the threat is computed from the database, not from the raw
-   responses.
-2. Join points into tracks per target. How exactly depends on what the
-   source gives (a target id or only text).
+   only the normalized points are stored, after checking and matching
+   (see "Checking and matching"); the threat is computed from the
+   database, not from the raw responses.
+2. Join points into our targets, across sources (see "Checking and
+   matching").
 3. Motion vector: regression over the points of the last N minutes, not
    over the last two points.
 4. Pass distance from home and time to arrival.
@@ -100,59 +100,84 @@ Not used:
 
 ## Polling
 
-`watch` polls NEPTUN (`/api/v1/threats`) and mapa.ua
-(`/api/v1/current`), each in its own thread, once per 30 s: a source
-that is slow or down never holds up the other. A failure that outlives
-the retries (or a response in an unexpected format) is printed, and
-the source is tried again at the next round; watching never stops by
-itself. For now a round prints a line when new points arrived;
-computing the threat and alerting is the next stage.
+`watch` runs three kinds of threads:
+- a poller per source — NEPTUN (`/api/v1/threats`) and mapa.ua
+  (`/api/v1/current`) — once per 30 s: fetch, normalize, put the
+  points on a queue. A slow or dead source never holds up another; a
+  failure that outlives the retries (or a response in an unexpected
+  format) is shown and retried next round; watching never stops by
+  itself;
+- one writer: checks the points, matches them to our targets and
+  stores them (see "Checking and matching"). One writer, so two
+  sources never match targets at the same moment;
+- the main thread: the live screen (see "Live screen").
 
 Reading the sources (2026-12-17):
 - NEPTUN: only `status` active. Its `trail` holds real observations
-  with their own times: every trail point is stored, plus the current
+  with their own times: every trail point is taken, plus the current
   position (`updatedAt`, `heading`). `areaOnly` means no point, only a
   region named, and lat/lon are just the middle of the region: placed
   at the region's centre instead, or dropped if the region is unknown.
   Types: `uav` → drone, `missile` → cruise, `ballistic`, `kab` →
-  bomb, `unknown`; `recon`, `fpv`, `mig31k` are not stored.
+  bomb, `unknown`; `recon`, `fpv`, `mig31k` are not taken.
 - mapa.ua: only `status` active; the response is the whole attack
   (~870 KB). Its `trail` is a model (equal steps along a straight
-  line), not observations: only the current position is stored, at
+  line), not observations: only the current position is taken, at
   `last_seen`. Types: `drone_jet` → jet_drone, `drone_piston` →
   piston_drone, `missile_cruise` → cruise, `missile_ballistic` →
-  ballistic, `bomb`; `drone_fpv` is not stored. Its "active" targets
-  were seen from 27 minutes to 5 hours old, against seconds to minutes
-  for NEPTUN.
-- A type word we don't know is stored as `unknown`, with a warning
-  printed once per run.
+  ballistic, `bomb`; `drone_fpv` is not taken. Its "active" targets
+  were from 27 minutes to 5 hours old, against seconds to minutes for
+  NEPTUN; in a live run all of them were rejected as too old.
+- A type word we don't know becomes `unknown`, with a warning printed
+  once per run.
+- Each source is a class in `app/sources/` (`Source` and a subclass
+  per source); the rest of the code doesn't know their formats.
 
-Sources are not reconciled while collecting: each keeps its own
-target ids. Matching the same target across sources is done when
-computing the threat, in memory, from the stored points, so the rule
-can be tuned and recomputed without repairing stored data. Draft rule
-(to be tuned on real data): tracks of two sources are one target if
-their latest points are close in time (~2 min) and space
-(max(uncertainty, 15 km)), their types agree (`drone` agrees with
-both jet and piston) and, where both give a heading, it differs by
-less than ~45°; pairs are one-to-one, nearest first. The merged target
-takes the position from the source with real observations, the type
-from the more specific one and the heading from whichever has it; the
-number of sources is shown in the alert details. Both sources read the
-same channels, so a second one fills gaps and refines the type rather
-than confirming independently: a target seen by one source alerts too.
+## Checking and matching
+
+Points are checked and reconciled **before** they are written: the
+database holds our targets, not the sources'. Starting values, to be
+tuned on real data:
+
+- A point is rejected if it is outside lat 43–54, lon 21–42 (Ukraine
+  and the launch areas around it), older than 30 min, more than 1 min
+  in the future, or farther from its target's last point than the
+  class can fly in between (drones 600 km/h, cruise missiles and
+  bombs 1000 km/h, plus 15 km for rough positions; ballistic and
+  unknown not checked). Rejections are counted per reason and shown;
+  a point a source repeats is neither stored nor counted again.
+- A source id seen before continues its target. A new one joins the
+  nearest active target that another source reports within 2 min and
+  15 km, of a compatible type (`unknown` fits anything, `drone` fits
+  jet and piston drones) and, where both give a heading, within 45°.
+  A target takes one id per source, unless that source has been
+  silent about it for 2 min (lost and found again). Otherwise it
+  starts a new target.
+- The target's type is the most specific one reported: `drone` from
+  NEPTUN and `jet_drone` from mapa.ua make a `jet_drone`.
+- Both sources read the same channels, so a second one fills gaps and
+  refines the type rather than confirming independently: a target
+  seen by one source counts too.
+- Duplicates within one source (NEPTUN sometimes reports one drone
+  under two ids) are not merged yet.
 
 ## Live data
 
-While watching, the normalized points go to the same database as the
-gazetteer, in their own table:
+The checked points go to the same database as the gazetteer, in two
+tables:
 
 ```sql
+CREATE TABLE targets (
+    id        INTEGER PRIMARY KEY,
+    type      TEXT NOT NULL,     -- the most specific class reported:
+                                 -- jet_drone, piston_drone, drone,
+                                 -- cruise, ballistic, bomb, unknown
+    last_seen INTEGER NOT NULL   -- unix time of its latest point
+);
 CREATE TABLE points (
-    source      TEXT NOT NULL,     -- where the point came from
-    target      TEXT NOT NULL,     -- the source's id of the target
-    type        TEXT NOT NULL,     -- jet_drone, piston_drone, drone,
-                                   -- cruise, ballistic, bomb, unknown
+    target_id   INTEGER NOT NULL,  -- our target (targets.id)
+    source      TEXT NOT NULL,     -- who reported this point
+    source_id   TEXT NOT NULL,     -- the source's id of the target
     observed_at INTEGER NOT NULL,  -- unix time the target was there
     received_at INTEGER NOT NULL,  -- unix time we got it: data age
     lat         REAL NOT NULL,
@@ -161,21 +186,46 @@ CREATE TABLE points (
 );
 ```
 
-- A track is the points of one `source` + `target`; no tracks table
-  while the sources give a target id.
 - `type` is our class, not the source's word; `drone` is a Shahed whose
   engine (jet or piston) the source doesn't say.
+- `source` and `source_id` let the next poll find the target a point
+  belongs to, and let a wrong match be traced later; they are not
+  shown.
 - Two times: when the target was there and when we learned it — the
   age of the data is shown and stale data doesn't trigger.
-- A point already stored (same `source`, `target`, `observed_at`) is
-  not written again: sources repeat their whole picture on every poll.
-- History: a target's points are kept while it is being observed and
+- History: a target and its points are kept while it is observed and
   for a day after its last point, then deleted together; it helps to
   analyse a threat afterwards. Rebuilding the gazetteer (`rm` + `init`)
   loses at most that day.
-- Alert state lives in memory; after a restart the points of the last
-  minutes are read back to restore the tracks and what was already
-  alerted, without alerting again.
+- After a restart the writer reads back the targets of the last 30 min,
+  so points keep going to the same targets. Alert state will live in
+  memory and be restored the same way, without alerting again.
+
+## Live screen
+
+In a terminal `watch` shows the nearest targets, rebuilt from the
+database every 5 s:
+
+- a header: the clock, and per source when it last answered (or its
+  last error), points stored this run, rejections by reason;
+- a table of the targets within 300 km seen in the last 30 min, nearest
+  first, as many as fit the window, the rest as "… N more": distance,
+  direction from home, type, heading, speed, closing or receding, age
+  of the latest point, and position; a target unseen for 3 min is
+  dimmed;
+- position: the nearest settlement from the gazetteer (hamlets left
+  out: their names say little) with its district, or its region where
+  there is none — "Тарасівка, Баштанський район" when the target is
+  within 3 km of it, "6 km SW of Миролюбівка, Лозівський район"
+  otherwise. Settlements are kept in memory on a 0.2° grid, so naming
+  every target on every redraw costs next to nothing;
+- motion: a least-squares line through the target's points of the last
+  10 min, in km on a flat map around home; under 20 km/h it is the
+  scatter of a target placed at one settlement, so no heading. A single
+  point has no speed; the heading a source gave still says whether it
+  is closing.
+
+Without a terminal `watch` only collects (output: see TODO.md).
 
 ## Implementation
 
@@ -207,7 +257,7 @@ CREATE TABLE points (
   | `net.py` | network calls: retries 1 … 128 s, resumable download |
   | `osm.py` | reading the OSM extract: settlements and admin areas |
   | `db.py` | the database: location, schema, writing, name form |
-  | `search.py` | finding settlements by part of a name |
+  | `search.py` | finding settlements: by name, nearest to a point |
   | `tree.py` | the result tree, fitting it to the screen |
   | `picker.py` | interactive search and choice in a terminal |
   | `geo.py` | distances on the Earth's surface |
@@ -215,7 +265,10 @@ CREATE TABLE points (
   | `sources/base.py` | `Source`: fetching, type classes, warnings |
   | `sources/neptun.py` | `Neptun`: NEPTUN `/api/v1/threats` |
   | `sources/mapa.py` | `Mapa`: mapa.ua `/api/v1/current` |
-  | `watch.py` | polling the sources, storing and pruning points |
+  | `tracker.py` | checking points, matching them to our targets |
+  | `motion.py` | speed, heading, closing: regression over points |
+  | `view.py` | the live screen of `watch` |
+  | `watch.py` | threads: pollers, the writer, the screen |
 
   New stages (tracking, alerts) get their own modules when they are
   built, not before.

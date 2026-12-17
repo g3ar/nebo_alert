@@ -69,7 +69,7 @@ and use `./nebo_alert.py COMMAND`.
 | `nebo_alert init [--keep-map]` | Build the database if it is missing. `--keep-map` keeps the map, so the next init skips the download. |
 | `nebo_alert locate [NAME[, filter, ...]]` | Settlements whose name contains `NAME`, as a tree with coordinates. Filters narrow by region, district or community name. |
 | `nebo_alert distance NAME1 NAME2` | Straight-line distance in km. Quote names with spaces. |
-| `nebo_alert watch [NAME[, filter, ...]]` | Pick the settlement to protect, then poll the threat sources (neptun.in.ua, mapa.ua) every 30 s and store their points until Ctrl+C. Alerts are not there yet. |
+| `nebo_alert watch [NAME[, filter, ...]]` | Pick the settlement to protect, then poll the threat sources (neptun.in.ua, mapa.ua) every 30 s and show the nearest targets, redrawn live, until Ctrl+C. Alerts are not there yet. |
 
 In a terminal, when the tree does not fit the screen (or `locate` is
 run without a name), an interactive search opens: type to narrow the

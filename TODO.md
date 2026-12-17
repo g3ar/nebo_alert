@@ -15,3 +15,11 @@ and remove it from here.
       connection): geo2day.com has a full Ukraine extract, but its
       boundaries are its own cut and its maintainer is unknown —
       compare speed and contents (Crimea!) before switching.
+
+## Watch
+- [ ] Output of `watch` without a terminal (a systemd service, nohup,
+      output to a file), where the live table can't redraw in place.
+      Options: a line per event (a target enters or leaves the radius,
+      a source error, a rejected point) — preferred, silent outside
+      attacks; a snapshot of the nearest targets once a minute; nothing
+      until there are alerts. Decide after the interactive mode works.
