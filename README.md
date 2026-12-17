@@ -43,15 +43,15 @@ Ukraine
 
 ```sh
 git clone <repo-url> nebo_alert && cd nebo_alert
-export PIPENV_VENV_IN_PROJECT=1
 pipenv install
 pipenv run nebo_alert init
 ```
 
-`PIPENV_VENV_IN_PROJECT=1` makes pipenv keep the environment in `.venv`
-inside the project instead of a global directory; put it in your shell
-config once. `pipenv install` creates `.venv` and installs the exact
-versions from `Pipfile.lock`.
+`pipenv install` creates `.venv` inside the project and installs the
+exact versions from `Pipfile.lock`. The project's `.env` tells pipenv
+to keep the environment there instead of a global directory, so
+nothing has to be set in your shell. API tokens go in `.secrets`,
+which is never committed.
 
 `init` downloads the map into the project directory, builds
 `nebo_alert.db` there and deletes the map. A broken download resumes where it stopped — just run

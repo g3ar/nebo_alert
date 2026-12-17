@@ -70,7 +70,8 @@ contributors; authorship and contribution basics are in `AUTHORS.md`.
 
 ## Development environment
 - pipenv with the environment in `.venv` in the repo root
-  (`PIPENV_VENV_IN_PROJECT=1`, then `pipenv install --dev`). Editors
+  (`pipenv install --dev`; the committed `.env` sets
+  `PIPENV_VENV_IN_PROJECT=1`, no shell export needed). Editors
   (VS Code) pick it up by that name; don't put it anywhere else and
   don't commit editor settings for it.
 - Run the tool with `pipenv run nebo_alert ...`, or `./nebo_alert.py`
@@ -103,4 +104,7 @@ contributors; authorship and contribution basics are in `AUTHORS.md`.
   noise: no tool or model names, session links, "as requested",
   chat context or other meta.
 - Never commit the database (`nebo_alert.db`) or the map (`*.osm.pbf`).
+- Secrets (API tokens) live only in `.secrets` in the repo root: never
+  commit it and never copy it anywhere but the local machine. `.env` is
+  committed and holds only pipenv settings — no secrets in it.
 - Keep the GPLv3 header in every `.py` file.

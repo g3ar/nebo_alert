@@ -26,10 +26,10 @@ env/
 .coverage.*
 htmlcov/
 
-# --- Secrets / local config ---------------------------------------------
-# API tokens for threat data sources will live here
-.env
-.env.*
+# --- Secrets -------------------------------------------------------------
+# API tokens for threat data sources; stay on the local machine only.
+# (.env is committed: it holds pipenv settings, no secrets.)
+.secrets
 
 # --- Editors / IDEs -----------------------------------------------------
 .vscode/

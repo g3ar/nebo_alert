@@ -76,8 +76,9 @@ Not used:
   requests, pyosmium).
 - Environment and dependencies: pipenv. `Pipfile` lists what we need,
   `Pipfile.lock` pins exact versions with hashes; the environment lives
-  in `.venv` in the repo root (`PIPENV_VENV_IN_PROJECT=1`), where VS
-  Code finds it by itself. No packaging (no pyproject.toml, no pipx):
+  in `.venv` in the repo root (`PIPENV_VENV_IN_PROJECT=1` in the
+  committed `.env`), where VS Code finds it by itself. Secrets (API
+  tokens) go in `.secrets`, which never leaves the local machine. No packaging (no pyproject.toml, no pipx):
   the tool runs from the clone.
 - Entry point: `nebo_alert.py` in the repo root, started as
   `pipenv run nebo_alert ...` (a Pipfile script) or `./nebo_alert.py`

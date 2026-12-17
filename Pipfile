@@ -1,6 +1,6 @@
 # Dependencies of nebo_alert, managed with pipenv (see README.md).
-# The environment lives in .venv in the repo root: set
-# PIPENV_VENV_IN_PROJECT=1 before the first `pipenv install`.
+# The environment lives in .venv in the repo root: the committed .env
+# sets PIPENV_VENV_IN_PROJECT=1, so no shell export is needed.
 
 [[source]]
 url = "https://pypi.org/simple"
