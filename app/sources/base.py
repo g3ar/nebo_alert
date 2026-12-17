@@ -2,14 +2,14 @@
 
 Every source has its own format. A subclass of Source knows only its
 own: its URL, how its type words map to our classes (TYPES) and how to
-read its response into points (parse). Everything else - fetching
+read its response into observations (parse). Everything else - fetching
 with retries, classifying, warning about unknown types once - lives
 here, so a new source is one small class in its own module.
 
-Only normalized points are stored (table `points`, SPEC.md "Live
-data"): the threat is computed from the database, never from a raw
-response. Sources are not reconciled here either: each keeps its own
-target ids, and matching the same target across sources is the
+Only normalized observations are stored (table `observations`, SPEC.md "Live
+data"): what threatens home is computed from the database, never from
+a raw response. Sources are not reconciled here either: each keeps its own
+threat ids, and matching the same threat across sources is the
 analysis step's job, so a wrong match can be fixed by changing a rule
 and recomputing, not by repairing stored data.
 
@@ -38,10 +38,10 @@ from app import net
 console = get_console()
 
 
-class Point(NamedTuple):
-    """One normalized observation of a target (a row of `points`,
+class Observation(NamedTuple):
+    """One normalized observation of a threat (a row of `observations`,
     without the source name and the time we received it)."""
-    target: str
+    threat: str
     type: str
     observed_at: int  # unix time
     lat: float
@@ -57,15 +57,15 @@ def unix(iso):
 
 
 class Source:
-    """A threat source: fetch its response, turn it into points.
+    """A threat source: fetch its response, turn it into observations.
 
     Subclasses set:
-    - name  -- short name, stored in points.source;
+    - name  -- short name, stored in observations.source;
     - url   -- what to fetch, once per round;
     - TYPES -- the source's type word -> our class: jet_drone,
                piston_drone, drone (a Shahed whose engine the source
                doesn't say), cruise, ballistic, bomb, unknown; None =
-               not a target we watch, not stored;
+               not a threat we watch, not stored;
     and implement parse().
     """
     name = ""
@@ -87,7 +87,7 @@ class Source:
         """Our class for the source's type word.
 
         A word we don't know is stored as 'unknown' and reported once
-        per run, not every 30 s: a new kind of target must not vanish
+        per run, not every 30 s: a new kind of threat must not vanish
         silently, nor flood the screen.
         """
         if word in self.TYPES:
@@ -99,11 +99,11 @@ class Source:
         return "unknown"
 
     def parse(self, data):
-        """Points from the decoded response; each source its own."""
+        """Observations from the decoded response; each source its own."""
         raise NotImplementedError
 
-    def points(self):
-        """Fetch the response (with retries) and read it into points.
+    def observations(self):
+        """Fetch the response (with retries) and read it into observations.
 
         Raises requests.RequestException if the source stays down, and
         KeyError, TypeError or ValueError if its format changed.

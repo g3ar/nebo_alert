@@ -4,6 +4,8 @@ nebo_alert.db
 nebo_alert.db.tmp
 # The OSM map (~850 MB): downloaded by init, kept only with --keep-map
 *.osm.pbf
+# ... but the 30 KB piece of it the tests read is committed
+!tests/data/sample.osm.pbf
 
 # --- Python -------------------------------------------------------------
 __pycache__/

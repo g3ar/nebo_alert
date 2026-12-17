@@ -4,21 +4,27 @@ The goal (see SPEC.md): a loud push only when a jet Shahed, a cruise or
 a ballistic missile is actually heading for one location, instead of
 reacting to every siren.
 
-For now only the first stage exists: a local gazetteer of Ukrainian
-settlements, so that place names from official posts can later be
-turned into points on the map.
+What exists: a local gazetteer of Ukrainian settlements (names to
+places), and `watch`, which polls the threat sources, reconciles
+their observations into our threats and shows those nearest to home,
+beeping when one is about to reach it.
 
 How the code in app/ is laid out (read in this order):
 
-    cli.py        the `nebo_alert` command: init, locate, distance
+    cli.py        the `nebo_alert` command: init, locate, distance, watch
     gazetteer.py  what `init` does: download, read, write, report
     net.py        network calls: retries 1..128 s, resumable download
     osm.py        reading the OpenStreetMap extract (.osm.pbf)
     db.py         the SQLite database: schema, writing, name form
-    search.py     finding settlements by part of a name
+    search.py     finding settlements: by name, nearest to a point
     tree.py       showing results as a region > district > community tree
     picker.py     interactive search over that tree in a terminal
     geo.py        distances on the Earth's surface
+    sources/      threat sources: fetching, reading into observations
+    tracker.py    checking observations, reconciling them into threats
+    motion.py     speed, heading, course, time to reach home
+    view.py       the live screen of `watch`, when to beep
+    watch.py      threads: pollers, the writer, the screen
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 

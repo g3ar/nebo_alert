@@ -11,9 +11,22 @@ Scenario: a push "INCOMING" arrives → get behind two walls → only then
 figure out what it was and where it went.
 
 The tool does not replace the official air-raid alert. Its job is to cut
-the noise of near-constant sirens and signal only when a target is
+the noise of near-constant sirens and signal only when a threat is
 actually heading your way. It is one more pair of eyes, not the final
 word: silence from it does not mean the sky is clear.
+
+## Terms
+
+The same words mean the same things in the code, the docs and the
+output:
+
+| Term | Means |
+|---|---|
+| threat | what flies: a drone, a missile, a guided bomb — one of our tracked objects (table `threats`) |
+| target | where a threat flies, or may fly, on the ground: e.g. the area centre a signal without coordinates is placed at. Never the flying object |
+| home | the settlement `watch` watches for; a threat reaching home is the one that matters |
+| source | where threat data comes from (NEPTUN, mapa.ua) |
+| observation | one report of a source: where a threat was at a moment |
 
 ## What counts as a threat
 
@@ -25,10 +38,11 @@ word: silence from it does not mean the sky is clear.
 | Piston Shahed ("moped") | ignore | heard by ear well in advance |
 | Guided aerial bomb (KAB) | undecided; decide once we see the data | |
 
-## Watch point
+## Home
 
-The point to protect is given on every run, not stored: the database
-is rebuilt with `rm` + `init`, and a setting kept in it would be lost.
+Home, the settlement to watch for, is given on every run, not stored:
+the database is rebuilt with `rm` + `init`, and a setting kept in it
+would be lost.
 
 - `nebo_alert watch [NAME[, filter, ...]]` — the same name and filter
   syntax as `locate`.
@@ -42,18 +56,18 @@ is rebuilt with `rm` + `init`, and a setting kept in it would be lost.
 
 ## Input
 
-The tool needs **points in time**: target type, place (coordinates or a
+The tool needs **points in time**: threat type, place (coordinates or a
 settlement name), time, heading if known.
 
 Candidate sources (surveyed 2026-12-17):
 
 | Source | What it gives | Status |
 |---|---|---|
-| NEPTUN (neptun.in.ua) | targets with coordinates, heading, time, a track id, confidence; a separate ballistic field. Built from ~89 public Telegram channels; positions for 20 regions (not Zakarpattia, Ivano-Frankivsk, Khmelnytskyi, Chernivtsi) | no key; REST `/api/v1/threats`, at most once per 5 s; a visible link to NEPTUN next to its data. Main candidate |
-| mapa.ua | targets typed jet/piston drone, cruise, ballistic, bomb; coordinates, heading, speed, trail; `/nearby?lat=&lon=` | no key, unrestricted for personal use; positions earlier didn't match the description. Second candidate |
+| NEPTUN (neptun.in.ua) | threats with coordinates, heading, time, a track id, confidence; a separate ballistic field. Built from ~89 public Telegram channels; positions for 20 regions (not Zakarpattia, Ivano-Frankivsk, Khmelnytskyi, Chernivtsi) | no key; REST `/api/v1/threats`, at most once per 5 s; a visible link to NEPTUN next to its data. Main candidate |
+| mapa.ua | threats typed jet/piston drone, cruise, ballistic, bomb; coordinates, heading, speed, trail; `/nearby?lat=&lon=` | no key, unrestricted for personal use; positions earlier didn't match the description. Second candidate |
 | alerts.in.ua API | alerts down to community level, red and yellow levels, threat type per alert (drones, cruise, ballistic, guided bombs …), source text; heading only inside the text, no coordinates | free token on request, 8–10 requests per minute. For ballistic signals and cross-checks |
 | Fliuher (KB "Tekhnari", part of ePPO) | probably the best density and freshness | no public API found; write to the developers |
-| Ukraine Alarm (official) | the map shows target types, incl. jet Shahed | targets only after a Diia login, and its rules forbid collecting target data, automated or not. Not used |
+| Ukraine Alarm (official) | the map shows threat types, incl. jet Shahed | threats only after a Diia login, and its rules forbid collecting threat data, automated or not. Not used |
 
 NEPTUN and mapa.ua read the same public channels: they are not
 independent, and both call their coordinates approximate. Neither was
@@ -70,20 +84,21 @@ Not used:
 
 ## Processing
 
-1. Normalize points from the source: type, coordinates, time. Settlement
-   names are geocoded locally with our own gazetteer (see "Gazetteer"),
-   so we control where a point lands. A signal with no point of its own
-   (e.g. "ballistic threat" for a region or community) is placed at the
-   centre of that area, as its potential target; an area without a
-   known centre gives no point. Every source has its own format, so
-   only the normalized points are stored, after checking and matching
-   (see "Checking and matching"); the threat is computed from the
-   database, not from the raw responses.
-2. Join points into our targets, across sources (see "Checking and
+1. Normalize observations from the source: type, coordinates, time.
+   Settlement names are geocoded locally with our own gazetteer (see
+   "Gazetteer"), so we control where an observation lands. A signal
+   with no coordinates of its own (e.g. "ballistic threat" for a region
+   or community) is placed at the centre of that area, as its potential
+   target; an area without a known centre gives no observation. Every
+   source has its own format, so only the normalized observations are
+   stored, after checking and matching (see "Checking and matching");
+   what threatens home is computed from the database, not from the raw
+   responses.
+2. Join observations into our threats, across sources (see "Checking and
    matching").
-3. Motion vector: regression over the points of the last N minutes, not
-   over the last two points.
-4. Time to arrival: the line extended ahead; the target reaches home
+3. Motion vector: regression over the observations of the last N
+   minutes, not over the last two.
+4. Time to arrival: the line extended ahead; the threat reaches home
    when it comes within 10 km (see "Live screen", "Beep").
 5. Trigger: less than 3 min to arrival; a ballistic signal for the
    city is still to come (TODO.md).
@@ -95,8 +110,8 @@ Not used:
 1. **First** a loud push to the phone: short, no details ("INCOMING:
    jet, NE, ~2 min"). Must break through silent mode.
 2. **Then** details: type, direction, pass distance, age of the data.
-3. All-clear when the target turns away or disappears.
-4. No spam: one alert per target; repeat only if its course turns
+3. All-clear when the threat turns away or disappears.
+4. No spam: one alert per threat; repeat only if its course turns
    towards you again.
 
 ## Polling
@@ -104,19 +119,20 @@ Not used:
 `watch` runs three kinds of threads:
 - a poller per source — NEPTUN (`/api/v1/threats`) and mapa.ua
   (`/api/v1/current`) — once per 30 s: fetch, normalize, put the
-  points on a queue. A slow or dead source never holds up another; a
+  observations on a queue. A slow or dead source never holds up another; a
   failure that outlives the retries (or a response in an unexpected
   format) is shown and retried next round; watching never stops by
   itself;
-- one writer: checks the points, matches them to our targets and
+- one writer: checks the observations, matches them to our threats and
   stores them (see "Checking and matching"). One writer, so two
-  sources never match targets at the same moment;
+  sources never match threats at the same moment;
 - the main thread: the live screen (see "Live screen").
 
 Reading the sources (2026-12-17):
 - NEPTUN: only `status` active. Its `trail` holds real observations
-  with their own times: every trail point is taken, plus the current
-  position (`updatedAt`, `heading`). `areaOnly` means no point, only a
+  with their own times: every trail observation is taken, plus the
+  current position (`updatedAt`, `heading`). `areaOnly` means no
+  coordinates, only a
   region named, and lat/lon are just the middle of the region: placed
   at the region's centre instead, or dropped if the region is unknown.
   Types: `uav` → drone, `missile` → cruise, `ballistic`, `kab` →
@@ -126,7 +142,7 @@ Reading the sources (2026-12-17):
   line), not observations: only the current position is taken, at
   `last_seen`. Types: `drone_jet` → jet_drone, `drone_piston` →
   piston_drone, `missile_cruise` → cruise, `missile_ballistic` →
-  ballistic, `bomb`; `drone_fpv` is not taken. Its "active" targets
+  ballistic, `bomb`; `drone_fpv` is not taken. Its "active" threats
   were from 27 minutes to 5 hours old, against seconds to minutes for
   NEPTUN; in a live run all of them were rejected as too old.
 - A type word we don't know becomes `unknown`, with a warning printed
@@ -136,50 +152,50 @@ Reading the sources (2026-12-17):
 
 ## Checking and matching
 
-Points are checked and reconciled **before** they are written: the
-database holds our targets, not the sources'. Starting values, to be
+Observations are checked and reconciled **before** they are written: the
+database holds our threats, not the sources'. Starting values, to be
 tuned on real data:
 
-- A point is rejected if it is outside lat 43–54, lon 21–42 (Ukraine
+- An observation is rejected if it is outside lat 43–54, lon 21–42 (Ukraine
   and the launch areas around it), older than 30 min, more than 1 min
-  in the future, or farther from its target's last point than the
+  in the future, or farther from its threat's last observation than the
   class can fly in between (drones 600 km/h, cruise missiles and
   bombs 1000 km/h, plus 15 km for rough positions; ballistic and
   unknown not checked). Rejections are counted per reason and shown;
-  a point a source repeats is neither stored nor counted again.
-- A source id seen before continues its target. A new one joins the
-  nearest active target that another source reports within 2 min and
+  an observation a source repeats is neither stored nor counted again.
+- A source id seen before continues its threat. A new one joins the
+  nearest active threat that another source reports within 2 min and
   15 km, of a compatible type (`unknown` fits anything, `drone` fits
   jet and piston drones) and, where both give a heading, within 45°.
-  A target takes one id per source, unless that source has been
+  A threat takes one id per source, unless that source has been
   silent about it for 2 min (lost and found again). Otherwise it
-  starts a new target.
-- The target's type is the most specific one reported: `drone` from
+  starts a new threat.
+- The threat's type is the most specific one reported: `drone` from
   NEPTUN and `jet_drone` from mapa.ua make a `jet_drone`.
 - Both sources read the same channels, so a second one fills gaps and
-  refines the type rather than confirming independently: a target
+  refines the type rather than confirming independently: a threat
   seen by one source counts too.
 - Duplicates within one source (NEPTUN sometimes reports one drone
   under two ids) are not merged yet.
 
 ## Live data
 
-The checked points go to the same database as the gazetteer, in two
-tables:
+The checked observations go to the same database as the gazetteer, in
+two tables:
 
 ```sql
-CREATE TABLE targets (
+CREATE TABLE threats (
     id        INTEGER PRIMARY KEY,
     type      TEXT NOT NULL,     -- the most specific class reported:
                                  -- jet_drone, piston_drone, drone,
                                  -- cruise, ballistic, bomb, unknown
-    last_seen INTEGER NOT NULL   -- unix time of its latest point
+    last_seen INTEGER NOT NULL   -- unix time of its latest observation
 );
-CREATE TABLE points (
-    target_id   INTEGER NOT NULL,  -- our target (targets.id)
-    source      TEXT NOT NULL,     -- who reported this point
-    source_id   TEXT NOT NULL,     -- the source's id of the target
-    observed_at INTEGER NOT NULL,  -- unix time the target was there
+CREATE TABLE observations (
+    threat_id   INTEGER NOT NULL,  -- our threat (threats.id)
+    source      TEXT NOT NULL,     -- who reported this observation
+    source_id   TEXT NOT NULL,     -- the source's id of the threat
+    observed_at INTEGER NOT NULL,  -- unix time the threat was there
     received_at INTEGER NOT NULL,  -- unix time we got it: data age
     lat         REAL NOT NULL,
     lon         REAL NOT NULL,
@@ -189,69 +205,72 @@ CREATE TABLE points (
 
 - `type` is our class, not the source's word; `drone` is a Shahed whose
   engine (jet or piston) the source doesn't say.
-- `source` and `source_id` let the next poll find the target a point
-  belongs to, and let a wrong match be traced later; they are not
-  shown.
-- Two times: when the target was there and when we learned it — the
+- `source` and `source_id` let the next poll find the threat an
+  observation belongs to, and let a wrong match be traced later; they
+  are not shown.
+- Two times: when the threat was there and when we learned it — the
   age of the data is shown and stale data doesn't trigger.
-- History: a target and its points are kept while it is observed and
-  for a day after its last point, then deleted together; it helps to
-  analyse a threat afterwards. Rebuilding the gazetteer (`rm` + `init`)
-  loses at most that day.
-- After a restart the writer reads back the targets of the last 30 min,
-  so points keep going to the same targets. Beep state is not kept
-  (see "Beep").
+- History: a threat and its observations are kept while it is observed
+  and for a day after its last observation, then deleted together; it
+  helps to analyse a threat afterwards. Rebuilding the gazetteer (`rm`
+  + `init`) loses at most that day.
+- After a restart the writer reads back the threats of the last 30
+  min, so observations keep going to the same threats. Beep state is
+  not kept (see "Beep").
 
 ## Live screen
 
-In a terminal `watch` shows the nearest targets, rebuilt from the
+In a terminal `watch` shows the nearest threats, rebuilt from the
 database every 5 s:
 
 - a header: the clock, and per source when it last answered (or its
-  last error), points stored this run, rejections by reason;
-- a table of the targets within 300 km seen in the last 30 min, nearest
-  first, as many as fit the window, the rest as "… N more": distance,
-  type, course, eta, speed, age of the latest point, and position;
-- reaching home: the target's line, extended straight ahead, comes
+  last error), observations stored this run, rejections by reason;
+- a table of the threats within 300 km seen in the last 30 min,
+  nearest first, as many as fit the window, the rest as "… N more":
+  distance, type, course, eta, speed, age of the latest observation,
+  and position;
+- reaching home: the threat's line, extended straight ahead, comes
   within 10 km of home (positions are rough to about that much);
-- course: where the target flies and what that means for home, in one
-  cell — "SW, to you" when it reaches home, "N, away" when it flies off,
-  "E, passing" otherwise, "?" while unknown. Where the target is now is
-  the position's job, so there is no separate "direction from home";
+- course: where the threat flies and what that means for home, in one
+  cell — "SW, to you" when it reaches home, "S, passed" when by its
+  line it has gone through and out again with no newer observation,
+  "N, away" when it flies off, "E, passing" otherwise, "?" while
+  unknown. Where the threat is now is the position's job, so there is
+  no separate "direction from home";
 - eta: the time left until it comes within those 10 km, "now" when it
-  is there, "-" when it won't. It counts from the target's latest point
-  minus that point's age, so the sources' lag is already spent from
-  it. The speed is the measured one, or with a heading alone the
-  typical one of the type (drones 185 km/h, jet drones 500, cruise
-  missiles 800, guided bombs 400; ballistic and unknown types get no
-  eta). No eta from a point older than 10 min, nor once the target has
-  gone past by the line;
+  is there, "-" when it won't. It counts from the threat's latest
+  observation minus that observation's age, so the sources' lag is
+  already spent from it. The speed is the measured one, or with a
+  heading alone the typical one of the type (drones 185 km/h, jet
+  drones 500, cruise missiles 800, guided bombs 400; ballistic and
+  unknown types get no eta). No eta from an observation older than 10
+  min, nor once the threat has gone past by the line;
 - colour marks whole rows only, by one rule, the first that fits: red
-  when the target reaches home within 5 min; bright when it reaches it
+  when the threat reaches home within 5 min; bright when it reaches it
   later, old news or not; dimmed when unseen for 3 min; plain
   otherwise. No single cell is coloured;
 - position: the nearest settlement from the gazetteer (hamlets left
   out: their names say little) with its district, or its region where
-  there is none — "Тарасівка, Баштанський район" when the target is
+  there is none — "Тарасівка, Баштанський район" when the threat is
   within 3 km of it, "6 km SW of Миролюбівка, Лозівський район"
   otherwise. Settlements are kept in memory on a 0.2° grid, so naming
-  every target on every redraw costs next to nothing;
-- motion: a least-squares line through the target's points of the last
-  10 min, in km on a flat map around home; under 20 km/h it is the
-  scatter of a target placed at one settlement, so neither speed nor
-  heading. A single point has no speed; the heading a source gave
-  still gives its course.
+  every threat on every redraw costs next to nothing;
+- motion: a least-squares line through the threat's observations of
+  the last 10 min, in km on a flat map around home; under 20 km/h it
+  is the scatter of a threat placed at one settlement, so neither
+  speed nor heading. A single observation has no speed; the heading a
+  source gave still gives its course.
 
 Without a terminal `watch` only collects (output: see TODO.md).
 
 ## Beep
 
-- The terminal beeps (its bell, `\a`) when a target's eta first drops
-  to 3 min: once per target.
-- At most one beep per 5 min. A target that comes within 3 min during
+- The terminal beeps (its bell, `\a`) when a threat's eta first drops
+  to 3 min: once per threat.
+- At most one beep per 5 min. A threat that comes within 3 min during
   that pause doesn't beep, not then and not later: its row is red, and
   a late beep would blur what a beep means.
-- Who has beeped is kept in memory only. After a restart a target
+- Who has beeped is kept in memory only. After a restart a threat
   already within 3 min beeps again: whoever just started watching
   needs to hear it.
 
@@ -269,11 +288,23 @@ Without a terminal `watch` only collects (output: see TODO.md).
   `pipenv run nebo_alert ...` (a Pipfile script) or `./nebo_alert.py`
   inside `pipenv shell`. It only starts the command line; it doesn't
   manage the environment.
-- Tests: pytest, one file `test_nebo_alert.py` in the repo root, run
-  as `pipenv run test`. They use a tiny database written into a
-  temporary directory, never the real one or the network.
+- Tests: pytest, in `tests/`, a file per area, run as
+  `pipenv run test`; `pipenv run cov` lists the lines they miss. They
+  use a tiny database written into a temporary directory, never the
+  real one or the network; `init` is tested on a 30 KB piece of the
+  real map committed as `tests/data/sample.osm.pbf`.
+- The live test (`pipenv run live`, ~6 min, skipped by `test`) is the
+  one that uses the network and the real gazetteer (copied; threats go
+  to the copy): it polls the sources for 3 min, picks the settlement
+  with the most threats active in the last 3 min within 30 km as
+  home, watches it for 3 min more as `watch` does, and checks what
+  must hold on any data — the sources answer in the format we read,
+  few impossible jumps, threats and observations agree, speeds within each
+  type's limit, the eta runs down with the clock between observations, the
+  bell keeps its rules, every threat has a position. Nothing flying:
+  skipped.
 - Storage: SQLite, one database for everything, a table per kind of
-  data — the gazetteer and the live points (see "Live data").
+  data — the gazetteer and the live observations (see "Live data").
 - The database file and helper files live in the repo root.
 - Code: the package `app/`, one module per concern; a concern made of
   several parts of the same kind gets its own sub-package:
@@ -293,8 +324,8 @@ Without a terminal `watch` only collects (output: see TODO.md).
   | `sources/base.py` | `Source`: fetching, type classes, warnings |
   | `sources/neptun.py` | `Neptun`: NEPTUN `/api/v1/threats` |
   | `sources/mapa.py` | `Mapa`: mapa.ua `/api/v1/current` |
-  | `tracker.py` | checking points, matching them to our targets |
-  | `motion.py` | speed, heading, course, arrival: regression over points |
+  | `tracker.py` | checking observations, matching them to our threats |
+  | `motion.py` | speed, heading, course, arrival: from observations |
   | `view.py` | the live screen of `watch`, when to beep |
   | `watch.py` | threads: pollers, the writer, the screen |
 
@@ -344,7 +375,7 @@ Without it there is no geocoding of names from official posts.
     such a settlement goes into the deepest area it is the centre of
     and takes that boundary's code; a settlement is linked to the
     deepest level found (community → district → region).
-- Occupied territories are included: targets often come "from the
+- Occupied territories are included: threats often come "from the
   occupied territories".
 - Communities are included: identical names often occur within one
   district, and only the community tells them apart.
@@ -389,7 +420,7 @@ Tree: Ukraine → region → district → community → settlement.
 For geocoding posts (no human in the loop):
 - levels named in the message itself ("Кіровоградщина",
   "Кропивницький р-н", "… громада") narrow the branch;
-- if the target is already tracked — the candidate nearest to the last
+- if the threat is already tracked — the candidate nearest to the last
   point of the track;
 - if still ambiguous — don't guess the point (what to do next is an
   open question).
@@ -505,11 +536,11 @@ Rules:
 
 ## Open questions
 
-1. Which point source becomes the main one: record NEPTUN and mapa.ua
+1. Which observation source becomes the main one: record NEPTUN and mapa.ua
    (and alerts.in.ua once there is a token) over a few attacks and
-   compare latency, density of points and whether jet Shaheds are told
+   compare latency, density of observations and whether jet Shaheds are told
    apart; still no answer from "Tekhnari".
-2. Real latency and density of points in the chosen source. Whether
+2. Real latency and density of observations in the chosen source. Whether
    extrapolation makes sense depends on it.
 3. Where the tool runs: a laptop, PVE or a VPS. Power cuts must be
    taken into account.

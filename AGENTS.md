@@ -42,8 +42,10 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
 - **Layout:** the code lives in the package `app/`, one module per
   concern (see `SPEC.md`, "Implementation"); a concern made of several
   parts of the same kind (e.g. threat sources, one class each) gets
-  its own sub-package. The thin entry point `nebo_alert.py`, the tests
-  `test_nebo_alert.py`, the docs, `Pipfile` and the database stay in
+  its own sub-package. The tests live in `tests/`, a file per area
+  (`test_<module>.py`), with shared fixtures in `tests/conftest.py`
+  and shared data and helpers in `tests/common.py`. The thin entry
+  point `nebo_alert.py`, the docs, `Pipfile` and the database stay in
   the repo root.
 - **Scripts hold only their own logic.** Environment and dependency
   handling (creating or switching virtualenvs, installing packages)
@@ -58,7 +60,9 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
   Cyrillic, unabbreviated. No Cyrillic literals in the code. The human
   may talk to you in any language.
 - **Names by meaning:** tables, fields and variables are named after
-  what they hold, not after the data source.
+  what they hold, not after the data source. Use the terms of
+  `SPEC.md`, "Terms": a **threat** flies, a **target** is where it
+  flies on the ground, **home** is the settlement watched for.
 - **Network:** every network call retries with pauses 1, 2, 4 … 128 s,
   restarting from 1 s after any progress; long downloads resume.
   Long-running steps are fault-tolerant from the start, not after the
@@ -77,7 +81,7 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
   don't commit editor settings for it.
 - Run the tool with `pipenv run nebo_alert ...`, or `./nebo_alert.py`
   inside `pipenv shell`. Lint with `pipenv run lint`, test with
-  `pipenv run test`.
+  `pipenv run test`, see what the tests miss with `pipenv run cov`.
 
 ## Before you say "done"
 1. `pipenv run lint` → 10.00/10.
@@ -107,6 +111,8 @@ contributors; contribution rules are in `CONTRIBUTING.md`.
   noise: no tool or model names, session links, "as requested",
   chat context or other meta.
 - Never commit the database (`nebo_alert.db`) or the map (`*.osm.pbf`).
+  The one exception is the small piece of the map the tests read,
+  `tests/data/sample.osm.pbf` (see `tests/data/README.md`).
 - Secrets (API tokens) live only in `.secrets` in the repo root: never
   commit it and never copy it anywhere but the local machine. `.env` is
   committed and holds only pipenv settings — no secrets in it.

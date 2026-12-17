@@ -5,8 +5,8 @@ three-letter query finds every settlement with those letters anywhere
 in any of its names. A full scan of ~33 k short strings takes
 milliseconds, so there is no index and no fancy matching to maintain.
 
-Nearest names where a target is now ("12 km NE of Широке"). It runs
-for every target on every redraw of the watch screen, so it keeps the
+Nearest names where a threat is now ("12 km NE of Широке"). It runs
+for every threat on every redraw of the watch screen, so it keeps the
 settlements in memory on a coarse grid and looks only at the cells
 around the point.
 
@@ -100,7 +100,7 @@ def search(db, query, filters=()):
 class Nearest:
     """The settlement nearest to a point, from an in-memory grid.
 
-    Hamlets are left out: a target "near" a hamlet nobody has heard of
+    Hamlets are left out: a threat "near" a hamlet nobody has heard of
     says little, the nearest village or town says where it is.
     """
     CELL_DEG = 0.2   # grid cell: ~22 km north-south, ~14 km east-west

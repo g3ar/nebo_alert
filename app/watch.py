@@ -3,17 +3,16 @@
 `nebo_alert watch` runs for hours, in three kinds of threads:
 
 - one poller per source, once per 30 s: fetches and normalizes (the
-  classes in app/sources/) and puts the points on a queue. A slow or
+  classes in app/sources/) and puts the observations on a queue. A slow or
   dead source (its retries can take minutes) never holds up another;
   a failure that outlives the retries is shown and the poller tries
   again next round instead of dying.
 - one writer: takes the queue in order and hands it to the tracker,
-  which checks the points, attaches them to our targets and stores
-  them. One writer, so two sources never match targets at once.
-- the main thread: in a terminal, redraws the nearest targets from
-  the database every few seconds (view.py).
-
-Computing the threat and alerting is the next stage.
+  which checks the observations, attaches them to our threats and stores
+  them. One writer, so two sources never match threats at once.
+- the main thread: in a terminal, redraws the nearest threats from
+  the database every few seconds (view.py), and beeps when a threat
+  is about to reach home.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -58,17 +57,17 @@ class Status:
     host: str
     ok_at: Optional[int] = None   # when it last answered
     error: Optional[str] = None   # why the last try failed, if it did
-    new: int = 0                  # points stored this run
+    new: int = 0                  # observations stored this run
     rejected: Counter = field(default_factory=Counter)
 
 
 def poll(source, inbox, status, stop):
-    """Fetch source every INTERVAL_S until stop; points go to inbox."""
+    """Fetch source every INTERVAL_S until stop; observations go to inbox."""
     while not stop.is_set():
         try:
-            points = source.points()
+            observations = source.observations()
             now = int(time.time())
-            inbox.put((source.name, points, now))
+            inbox.put((source.name, observations, now))
             status.ok_at, status.error = now, None
         except requests.RequestException as exc:
             status.error = type(exc).__name__
@@ -84,10 +83,10 @@ def write(conn, inbox, statuses, stop):
     tracker = Tracker(conn, int(time.time()))
     while not stop.is_set():
         try:
-            name, points, received_at = inbox.get(timeout=1)
+            name, observations, received_at = inbox.get(timeout=1)
         except queue.Empty:
             continue
-        new, rejected = tracker.add(name, points, received_at)
+        new, rejected = tracker.add(name, observations, received_at)
         statuses[name].new += new
         statuses[name].rejected.update(rejected)
 
@@ -122,18 +121,22 @@ def run(db_path, home):
 
 def show(conn, home, statuses):
     """Redraw the screen every REDRAW_S, forever, beeping when the
-    Bell says so. A restart forgets who has beeped: a target already
+    Bell says so. A restart forgets who has beeped: a threat already
     close beeps again, which is what someone who has just started
     watching needs to hear."""
     screen, bell = view.Screen(conn, home), view.Bell()
 
-    def frame():
-        now = int(time.time())
-        found = screen.targets(now)
-        if bell.due(found, now):
-            console.bell()  # the terminal's own beep: "\a"
-        return screen.draw(statuses, now, console.height, found)
-    with Live(frame(), console=console, auto_refresh=False) as live:
+    def now_frame():
+        return frame(screen, bell, statuses, int(time.time()))
+    with Live(now_frame(), console=console, auto_refresh=False) as live:
         while True:
             time.sleep(REDRAW_S)
-            live.update(frame(), refresh=True)
+            live.update(now_frame(), refresh=True)
+
+
+def frame(screen, bell, statuses, now):
+    """One redraw: the screen for now, beeping first if it is due."""
+    found = screen.threats(now)
+    if bell.due(found, now):
+        console.bell()  # the terminal's own beep: "\a"
+    return screen.draw(statuses, now, console.height, found)

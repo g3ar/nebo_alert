@@ -1,17 +1,19 @@
-"""How a target moves: speed, heading, and where that takes it.
+"""How a threat moves: speed, heading, and where that takes it.
 
-The motion vector is a least-squares line through the target's points
-of the last minutes (SPEC.md, "Processing"), not the step between its
-last two points: positions are rough, and one bad point would swing a
-two-point vector anywhere. With a single point there is nothing to
-measure; then the heading a source gave, if any, still says where the
-target is going, at the typical speed of its type.
+The motion vector is a least-squares line through the threat's
+observations of the last minutes (SPEC.md, "Processing"), not the step
+between its last two: positions are rough, and one bad observation
+would swing a two-point vector anywhere. With a single observation
+there is nothing to measure; then the heading a source gave, if any,
+still says where the threat is going, at the typical speed of its
+type.
 
-Where that takes it: the line is extended straight ahead. A target
+Where that takes it: the line is extended straight ahead. A threat
 "reaches" home when the line enters the circle of REACH_KM around it
-(positions are rough to about that much); the course is "to you" then,
-"away" when it flies off, "passing" otherwise. The times it enters and
-leaves the circle count from its latest point, so whatever the sources
+(positions are rough to about that much); the course is "to you" then
+("passed" once the line has taken it out again), "away" when it flies
+off, "passing" otherwise. The times it enters and
+leaves the circle count from its latest observation, so whatever the sources
 lag behind is already spent from them; arrival() turns them into the
 time left now.
 
@@ -36,10 +38,10 @@ from typing import Optional
 
 from app import geo
 
-WINDOW_S = 10 * 60  # the regression uses the points of the last 10 min
-MIN_SPAN_S = 30     # points closer in time than this measure nothing
+WINDOW_S = 10 * 60  # the regression uses the observations of the last 10 min
+MIN_SPAN_S = 30     # observations closer in time than this measure nothing
 # Below this speed the "motion" is the scatter of rough positions of a
-# target that the sources keep placing at one settlement: neither speed
+# threat that the sources keep placing at one settlement: neither speed
 # nor heading.
 STILL_KMH = 20
 REACH_KM = 10  # the line passing this close to home reaches it
@@ -48,22 +50,22 @@ REACH_KM = 10  # the line passing this close to home reaches it
 TYPICAL_KMH = {"drone": 185, "piston_drone": 185, "jet_drone": 500,
                "cruise": 800, "bomb": 400}
 # A straight line says little after this long without news: no arrival
-# time from a latest point older than this.
+# time from a latest observation older than this.
 GUESS_S = 10 * 60
 
 
 @dataclass
 class Motion:  # pylint: disable=too-many-instance-attributes
-    # One plain record of what the points tell; splitting it would only
+    # One plain record of what the observations tell; splitting it would only
     # scatter fields that are always read together.
-    """A target's motion as far as its points tell."""
+    """A threat's motion as far as its observations tell."""
     east: float                 # its latest position, km from home
     north: float
     speed: Optional[float]      # km/h, measured; None if unknown
     heading: Optional[float]    # degrees from north; None if unknown
     course: Optional[str]       # "to you", "passing", "away"; None if
                                 # the heading is unknown
-    enter: Optional[float]      # s after its latest point when it comes
+    enter: Optional[float]      # s after its latest observation when it comes
     leave: Optional[float]      # within REACH_KM of home and leaves
                                 # again; None if it doesn't or the
                                 # speed is unknown
@@ -82,7 +84,7 @@ def slope(ts, vs):
 
 
 def reach(east, north, heading):
-    """Where, km along the heading, a target east, north km from home
+    """Where, km along the heading, a threat east, north km from home
     enters the circle of REACH_KM around home and leaves it: (enter,
     leave), enter 0 if it is inside already; None if the line misses
     the circle or the circle is behind."""
@@ -126,7 +128,7 @@ def measure(home_lat, home_lon, recent):
 
 
 def motion(home_lat, home_lon, rows, type_=None):
-    """The Motion of a target from its points.
+    """The Motion of a threat from its observations.
 
     rows: [(observed_at, lat, lon, heading, ...)] in time order, as
     db.target_points gives them; type_ picks the typical speed when
@@ -145,8 +147,17 @@ def motion(home_lat, home_lon, rows, type_=None):
                   course(east, north, heading), enter, leave)
 
 
+def course_now(m, age):
+    """The course of Motion m now, its latest observation age s old: as at
+    that observation, but "passed" once the line has taken it through the
+    circle around home and out again (when the speed says when)."""
+    if m.course == "to you" and m.leave is not None and age >= m.leave:
+        return "passed"
+    return m.course
+
+
 def arrival(m, age):
-    """Seconds left now until Motion m, whose latest point is age s
+    """Seconds left now until Motion m, whose latest observation is age s
     old, comes within REACH_KM of home: 0 if it is there already; None
     if it doesn't come, has gone past by now, or the news is too old
     to guess from."""

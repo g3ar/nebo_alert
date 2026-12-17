@@ -21,7 +21,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
 from app.db import norm_name
-from app.sources.base import Point, Source, unix
+from app.sources.base import Observation, Source, unix
 
 
 class Neptun(Source):
@@ -34,7 +34,7 @@ class Neptun(Source):
         "ballistic": "ballistic",
         "kab": "bomb",
         "unknown": "unknown",
-        # Not targets we watch: reconnaissance and FPV drones stay near
+        # Not threats we watch: reconnaissance and FPV drones stay near
         # the front line; a MiG-31K is a launch platform, the missile
         # it launches comes as its own threat.
         "recon": None,
@@ -45,14 +45,14 @@ class Neptun(Source):
     def parse(self, data):
         """Only active threats: 'stale' and 'resolved' ones are no
         longer being reported. The trail holds real observations with
-        their own times, so every trail point is kept, plus the current
-        position. areaOnly means there is no point at all, only a
-        region named ("a missile at Odesa region"), and lat/lon are just
+        their own times, so every trail observation is kept, plus the
+        current position. areaOnly means there are no coordinates at all,
+        only a region named ("a missile at Odesa region"), and lat/lon are just
         the middle of the region: such a threat is placed at the
         region's centre city, its potential target (SPEC.md,
         "Processing"), or dropped if the region is unknown to us.
         """
-        points = []
+        out = []
         for t in data.get("threats", []):
             type_ = self.classify(t.get("type"))
             if type_ is None or t.get("status") != "active":
@@ -61,11 +61,11 @@ class Neptun(Source):
             if t.get("areaOnly"):
                 centre = self.centres.get(norm_name(t.get("region") or ""))
                 if centre:
-                    points.append(Point(tid, type_, when, *centre, None))
+                    out.append(Observation(tid, type_, when, *centre, None))
                 continue
             for p in t.get("trail") or []:
-                points.append(Point(tid, type_, unix(p["t"]), p["lat"],
-                                    p["lon"], None))
-            points.append(Point(tid, type_, when, t["lat"], t["lon"],
-                                t.get("heading")))
-        return points
+                out.append(Observation(tid, type_, unix(p["t"]), p["lat"],
+                                       p["lon"], None))
+            out.append(Observation(tid, type_, when, t["lat"], t["lon"],
+                                   t.get("heading")))
+        return out

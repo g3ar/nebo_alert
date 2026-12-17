@@ -19,11 +19,13 @@ and remove it from here.
 ## Watch
 - [ ] Output of `watch` without a terminal (a systemd service, nohup,
       output to a file), where the live table can't redraw in place.
-      Options: a line per event (a target enters or leaves the radius,
-      a source error, a rejected point) — preferred, silent outside
-      attacks; a snapshot of the nearest targets once a minute; nothing
+      Options: a line per event (a threat enters or leaves the radius,
+      a source error, a rejected observation) — preferred, silent outside
+      attacks; a snapshot of the nearest threats once a minute; nothing
       until there are alerts. Decide after the interactive mode works.
       The beep needs a way out there too (the terminal bell is gone).
 - [ ] Ballistic signal: beep on any ballistic report for the home
       region or community, without waiting for a track (there is none
       to see).
+- [ ] Strike history: where threats hit (their targets), kept in its
+      own table of the same database, for analysing attacks later.

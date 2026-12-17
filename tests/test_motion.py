@@ -1,0 +1,83 @@
+"""Tests of motion.py: speed and heading from the observations, the course and
+the time left until a threat reaches home.
+
+Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <https://www.gnu.org/licenses/>.
+"""
+import pytest
+
+from app import motion
+from tests.common import T0
+
+
+def test_motion_regression():
+    """Observations flying east at ~450 km/h towards home, west of it."""
+    rows = [(T0 + i * 60, 50.0, 29.0 + i * 0.0975, None)
+            for i in range(5)]  # 0.0975 deg of longitude ~ 7 km here
+    m = motion.motion(50.0, 30.0, rows)
+    assert m.speed == pytest.approx(419, abs=5)
+    assert m.heading == pytest.approx(90, abs=1)
+    assert m.course == "to you"
+    assert m.enter == pytest.approx(33.6 / 419 * 3600, rel=0.03)
+    assert m.distance == pytest.approx(43.6, abs=1)
+
+
+def test_motion_single_point_and_still():
+    """One observation: the source's heading decides; a scatter around one
+    place has neither speed nor heading."""
+    m = motion.motion(50.0, 30.0, [(T0, 50.0, 29.0, 270.0)])
+    assert m.speed is None and m.course == "away"
+    rows = [(T0, 50.0, 29.0, None), (T0 + 600, 50.0, 29.001, None)]
+    m = motion.motion(50.0, 30.0, rows)
+    assert m.speed is None and m.heading is None and m.course is None
+
+
+def test_course():
+    """A threat 50 km north of home: flying S reaches it, and so does a
+    heading that still passes within REACH_KM; E is past it, N away."""
+    assert motion.course(0, 50, 180) == "to you"
+    assert motion.course(0, 50, 190) == "to you"   # passes ~8.7 km off
+    assert motion.course(0, 50, 200) == "passing"  # ~17 km off
+    assert motion.course(0, 50, 100) == "passing"
+    assert motion.course(0, 50, 10) == "away"
+    assert motion.course(0, 5, 0) == "to you"  # inside, flying out
+    assert motion.course(0, 50, None) is None
+
+
+def test_reach():
+    """Where along its heading a threat enters and leaves the circle."""
+    assert motion.reach(0, 50, 180) == pytest.approx((40, 60))
+    assert motion.reach(0, 5, 0) == pytest.approx((0, 5))
+    assert motion.reach(0, 50, 0) is None   # flying away
+    assert motion.reach(0, 50, 90) is None  # misses
+
+
+def test_arrival():
+    """A drone 50 km north flying S, heading only: typical speed; the
+    time left shrinks with the age of the news and ends when it's past
+    or too old to guess."""
+    m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "drone")
+    assert m.speed is None and m.course == "to you"
+    assert m.enter == pytest.approx(40 / 185 * 3600, rel=0.01)  # ~13 min
+    assert motion.arrival(m, 60) == pytest.approx(m.enter - 60)
+    assert motion.arrival(m, motion.GUESS_S + 1) is None
+    m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "unknown")
+    assert m.course == "to you" and m.enter is None  # no speed to guess
+    near = motion.Motion(0, 5, 185, 180, "to you", 0, 300)
+    assert motion.arrival(near, 60) == 0           # there already
+    assert motion.arrival(near, 300) is None       # gone past by now
+    assert motion.course_now(near, 299) == "to you"
+    assert motion.course_now(near, 300) == "passed"
+    assert motion.course_now(m, 10 ** 6) == "to you"  # no speed: no time

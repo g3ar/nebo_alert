@@ -1,6 +1,6 @@
 """Threat sources: one module and one class per source.
 
-base.py holds what all sources share (class Source, Point); each
+base.py holds what all sources share (class Source, Observation); each
 other module reads one source. SOURCES lists the classes watch polls:
 adding a source is a new module with a Source subclass, plus a line
 here.
@@ -20,10 +20,10 @@ GNU General Public License for more details.
 You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
 """
-from app.sources.base import Point, Source
+from app.sources.base import Observation, Source
 from app.sources.mapa import Mapa
 from app.sources.neptun import Neptun
 
 SOURCES = [Neptun, Mapa]
 
-__all__ = ["SOURCES", "Point", "Source", "Neptun", "Mapa"]
+__all__ = ["SOURCES", "Observation", "Source", "Neptun", "Mapa"]

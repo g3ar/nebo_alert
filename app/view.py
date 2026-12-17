@@ -1,13 +1,13 @@
-"""The live screen of `watch`: the nearest targets, redrawn in place.
+"""The live screen of `watch`: the nearest threats, redrawn in place.
 
 A header with the clock and how each source is doing, then a table of
-the targets within RADIUS_KM, nearest first, as many as fit the
+the threats within RADIUS_KM, nearest first, as many as fit the
 window. Colour goes to whole rows only, by one rule (row_style): red
-for a target that reaches home within RED_S, bright for one that
+for a threat that reaches home within RED_S, bright for one that
 reaches it later, dimmed for one unseen for STALE_S, the rest plain; a
-target is gone after HIDE_S. Bell decides when the terminal beeps.
+threat is gone after HIDE_S. Bell decides when the terminal beeps.
 This module only draws: the numbers come from the database (the
-tracker's reconciled targets) through motion.motion.
+tracker's reconciled threats) through motion.motion.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -37,20 +37,20 @@ RADIUS_KM = 300
 STALE_S = 3 * 60
 HIDE_S = 30 * 60
 RED_S = 5 * 60   # reaching home sooner than this: a red row
-BELL_S = 3 * 60  # reaching home sooner than this: beep, once a target
+BELL_S = 3 * 60  # reaching home sooner than this: beep, once a threat
 QUIET_S = 5 * 60  # at most one beep per this long
-NEAR_KM = 3  # closer than this to a settlement, the target is "at" it
-# Lines the screen spends besides the target rows: the header (clock,
+NEAR_KM = 3  # closer than this to a settlement, the threat is "at" it
+# Lines the screen spends besides the threat rows: the header (clock,
 # one per source), the table's heading and rule, the "... more" line.
 FRAME_LINES = 5
 
 
 class Seen(NamedTuple):
-    """A target as the screen sees it now."""
+    """A threat as the screen sees it now."""
     tid: int
     motion: motion.Motion
     type: str
-    age: float              # s since its latest point
+    age: float              # s since its latest observation
     lat: float              # its latest position
     lon: float
     eta: Optional[float]    # s until it reaches home; None if it won't
@@ -78,7 +78,7 @@ def header(status, now):
             line.append(f"ok {ago(now - s.ok_at)} ago", style="green")
         else:
             line.append("waiting", style="yellow")
-        line.append(f"  {s.new} points")
+        line.append(f"  {s.new} observations")
         if s.rejected:
             why = ", ".join(f"{n} {r}" for r, n in s.rejected.items())
             line.append(f", rejected: {why}", style="yellow")
@@ -87,7 +87,7 @@ def header(status, now):
 
 
 def position(nearest, lat, lon):
-    """Where a target is, by the nearest settlement: "Широке" when it
+    """Where a threat is, by the nearest settlement: "Широке" when it
     is right there, "12 km NE of Широке" otherwise, with the district
     after it, so an unknown village still says where."""
     found = nearest.find(lat, lon)
@@ -101,17 +101,18 @@ def position(nearest, lat, lon):
     return f"{km:.0f} km {geo.compass(geo.bearing(east, north))} of {where}"
 
 
-def course(m):
-    """Where a target flies and what that means for home: "SW, to you",
-    "E, passing", "N, away"; "?" while the heading is unknown. Where
-    the target is now, the position column says."""
+def course(t):
+    """Where a Seen threat flies and what that means for home: "SW, to
+    you", "E, passing", "N, away", "S, passed"; "?" while the heading
+    is unknown. Where the threat is now, the position column says."""
+    m = t.motion
     if m.heading is None:
         return "?"
-    return f"{geo.compass(m.heading)}, {m.course}"
+    return f"{geo.compass(m.heading)}, {motion.course_now(m, t.age)}"
 
 
 def row_style(t):
-    """The one style of a Seen target's row, the first that fits: red
+    """The one style of a Seen threat's row, the first that fits: red
     when it reaches home within RED_S, bright when it reaches it later
     (old news or not: either it is still coming), dimmed when its news
     is old, plain otherwise."""
@@ -123,34 +124,34 @@ def row_style(t):
 
 
 def eta(seconds):
-    """Time left until a target reaches home: "4m", "now", "-"."""
+    """Time left until a threat reaches home: "4m", "now", "-"."""
     if seconds is None:
         return "-"
     return "now" if seconds == 0 else ago(seconds)
 
 
 def row(t):
-    """The table cells of a Seen target, but its position."""
+    """The table cells of a Seen threat, but its position."""
     m = t.motion
     speed = f"~{m.speed:.0f} km/h" if m.speed is not None else "-"
-    return (f"{m.distance:.0f} km", t.type, course(m), eta(t.eta), speed,
+    return (f"{m.distance:.0f} km", t.type, course(t), eta(t.eta), speed,
             ago(t.age))
 
 
 class Bell:  # pylint: disable=too-few-public-methods
     # One question with memory behind it; a closure would hide the
     # state that tests and readers want to see.
-    """When to beep: as a target first comes within BELL_S of home, but
-    never sooner than QUIET_S after the last beep. A target that comes
+    """When to beep: as a threat first comes within BELL_S of home, but
+    never sooner than QUIET_S after the last beep. A threat that comes
     within BELL_S during that pause doesn't beep later either: its row
     is red anyway, and a late beep would only blur what it means."""
 
     def __init__(self):
-        self.done = set()   # targets that had their beep (or pause)
+        self.done = set()   # threats that had their beep (or pause)
         self.last = None    # when it last beeped
 
     def due(self, seen, now):
-        """Should it beep now, for the Seen targets?"""
+        """Should it beep now, for the Seen threats?"""
         new = {t.tid for t in seen
                if t.eta is not None and t.eta <= BELL_S} - self.done
         if not new:
@@ -174,8 +175,8 @@ class Screen:
         self.conn, self.home = conn, home
         self.nearest = search.Nearest(conn)  # loaded once: ~25 k rows
 
-    def targets(self, now):
-        """The Seen targets within RADIUS_KM seen in the last HIDE_S,
+    def threats(self, now):
+        """The Seen threats within RADIUS_KM seen in the last HIDE_S,
         nearest first."""
         since = now - HIDE_S
         types = db.recent_targets(self.conn, since)
@@ -193,7 +194,7 @@ class Screen:
 
     def draw(self, status, now, height, found):
         """The whole screen for this moment, fitted to height lines;
-        found: the Seen targets, as targets() gave them."""
+        found: the Seen threats, as threats() gave them."""
         table = Table(box=None, pad_edge=False, header_style="bold")
         for name in self.COLUMNS:
             table.add_column(name, justify="right" if name in self.RIGHT
@@ -204,7 +205,7 @@ class Screen:
                           style=row_style(t))
         parts = header(status, now) + [table]
         if not found:
-            parts.append(Text(f"no targets within {RADIUS_KM} km"))
+            parts.append(Text(f"no threats within {RADIUS_KM} km"))
         elif len(found) > room:
             parts.append(Text(f"... {len(found) - room} more within "
                               f"{RADIUS_KM} km"))

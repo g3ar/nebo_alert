@@ -6,8 +6,8 @@ That is why there are no migrations or update dates here.
 
 One database holds everything, in separate tables: the gazetteer
 (areas, settlements, names), written once by init, and the live
-threats (targets and their points), which watching adds and prunes
-as it runs. Only checked and reconciled data gets there: a target is
+data (threats and their observations), which watching adds and prunes
+as it runs. Only checked and reconciled data gets there: a threat is
 ours, not a source's (see tracker.py).
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
@@ -54,18 +54,18 @@ CREATE TABLE names (
     name          TEXT NOT NULL,  -- normalized: official, old, variants
     settlement_id INTEGER NOT NULL
 );
-CREATE TABLE targets (
+CREATE TABLE threats (
     id        INTEGER PRIMARY KEY,
     type      TEXT NOT NULL,     -- the most specific class reported:
                                  -- jet_drone, piston_drone, drone,
                                  -- cruise, ballistic, bomb, unknown
-    last_seen INTEGER NOT NULL   -- unix time of its latest point
+    last_seen INTEGER NOT NULL   -- unix time of its latest observation
 );
-CREATE TABLE points (
-    target_id   INTEGER NOT NULL,  -- our target (targets.id)
-    source      TEXT NOT NULL,     -- who reported this point
-    source_id   TEXT NOT NULL,     -- the source's id of the target
-    observed_at INTEGER NOT NULL,  -- unix time the target was there
+CREATE TABLE observations (
+    threat_id   INTEGER NOT NULL,  -- our threat (threats.id)
+    source      TEXT NOT NULL,     -- who reported this observation
+    source_id   TEXT NOT NULL,     -- the source's id of the threat
+    observed_at INTEGER NOT NULL,  -- unix time the threat was there
     received_at INTEGER NOT NULL,  -- unix time we got it: data age
     lat         REAL NOT NULL,
     lon         REAL NOT NULL,
@@ -92,7 +92,7 @@ def norm_name(s):
                     .split())
 
 
-# A target and its points are kept for a day after its last point:
+# A threat and its observations are kept for a day after its last observation:
 # enough to look back at an attack, small enough to need no index.
 KEEP_S = 24 * 3600
 
@@ -110,7 +110,7 @@ def connect(path=DB_PATH):
 def area_centres(db):
     """Normalized region name -> (lat, lon) of its centre.
 
-    Sources name a region when they have no point ("a missile at Odesa
+    Sources name a region when they have no coordinates ("a missile at Odesa
     region"); such a signal is placed at the region's centre. Only
     regions: district and community names repeat across the country.
     """
@@ -122,54 +122,54 @@ def area_centres(db):
 
 
 def new_target(db, type_, last_seen):
-    """Add a target; returns its id."""
-    return db.execute("INSERT INTO targets(type, last_seen) VALUES(?, ?)",
+    """Add a threat; returns its id."""
+    return db.execute("INSERT INTO threats(type, last_seen) VALUES(?, ?)",
                       (type_, last_seen)).lastrowid
 
 
-def update_target(db, target_id, type_, last_seen):
-    """Store a target's refined type and its latest time."""
-    db.execute("UPDATE targets SET type = ?, last_seen = ? WHERE id = ?",
-               (type_, last_seen, target_id))
+def update_target(db, threat_id, type_, last_seen):
+    """Store a threat's refined type and its latest time."""
+    db.execute("UPDATE threats SET type = ?, last_seen = ? WHERE id = ?",
+               (type_, last_seen, threat_id))
 
 
-def add_point(db, target_id, source, p, received_at):
-    """Store point p (a sources.Point) of a target. Repeats are the
+def add_point(db, threat_id, source, p, received_at):
+    """Store observation p (a sources.Observation) of a threat. Repeats are the
     caller's to skip (tracker.Tracker knows what each source sent)."""
     db.execute(
-        "INSERT INTO points(target_id, source, source_id, observed_at, "
+        "INSERT INTO observations(threat_id, source, source_id, observed_at, "
         "received_at, lat, lon, heading) VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-        (target_id, source, p.target, p.observed_at, received_at, p.lat,
+        (threat_id, source, p.threat, p.observed_at, received_at, p.lat,
          p.lon, p.heading))
 
 
 def recent_targets(db, since):
-    """Targets seen at or after since: {id: (type, last_seen)}."""
-    rows = db.execute("SELECT id, type, last_seen FROM targets "
+    """Threats seen at or after since: {id: (type, last_seen)}."""
+    rows = db.execute("SELECT id, type, last_seen FROM threats "
                       "WHERE last_seen >= ?", (since,))
     return {i: (t, last) for i, t, last in rows}
 
 
 def target_points(db, since):
-    """Points observed at or after since, for targets seen since then:
-    {target id: [(observed_at, lat, lon, heading, source, source_id)]},
+    """Observations made at or after since, for threats seen since then:
+    {threat id: [(observed_at, lat, lon, heading, source, source_id)]},
     each list in time order."""
     out = {}
     for row in db.execute(
-            "SELECT target_id, observed_at, lat, lon, heading, source, "
-            "source_id FROM points WHERE observed_at >= ? "
+            "SELECT threat_id, observed_at, lat, lon, heading, source, "
+            "source_id FROM observations WHERE observed_at >= ? "
             "ORDER BY observed_at", (since,)):
         out.setdefault(row[0], []).append(row[1:])
     return out
 
 
 def prune(db, now):
-    """Delete the targets last seen more than KEEP_S ago, with all
-    their points; returns the number of targets deleted."""
+    """Delete the threats last seen more than KEEP_S ago, with all
+    their observations; returns the number of threats deleted."""
     cutoff = now - KEEP_S
-    db.execute("DELETE FROM points WHERE target_id IN ("
-               "SELECT id FROM targets WHERE last_seen < ?)", (cutoff,))
-    cur = db.execute("DELETE FROM targets WHERE last_seen < ?", (cutoff,))
+    db.execute("DELETE FROM observations WHERE threat_id IN ("
+               "SELECT id FROM threats WHERE last_seen < ?)", (cutoff,))
+    cur = db.execute("DELETE FROM threats WHERE last_seen < ?", (cutoff,))
     db.commit()
     return cur.rowcount
 

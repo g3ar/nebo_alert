@@ -161,12 +161,13 @@ def distance(name1: str = typer.Argument(..., help=NAME_HELP),
 @app.command()
 def watch(words: list[str] = typer.Argument(None, metavar="[NAME]",
                                             help=NAME_HELP)):
-    """Watch the threat sources for the settlement to protect.
+    """Watch for threats reaching home, the settlement NAME.
 
-    The settlement is picked as in locate: a name that matches none or
+    Home is picked as in locate: a name that matches none or
     several opens the interactive search (so does no NAME at all).
     Runs until Ctrl+C: polls the threat sources, stores the checked
-    targets and shows the nearest ones, redrawn every few seconds.
+    threats and shows the nearest ones, redrawn every few seconds;
+    beeps when one is about to reach home.
     """
     conn = open_db()
     query = " ".join(words or [])
