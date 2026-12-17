@@ -532,18 +532,83 @@ def test_motion_regression():
     m = motion.motion(50.0, 30.0, rows)
     assert m.speed == pytest.approx(419, abs=5)
     assert m.heading == pytest.approx(90, abs=1)
-    assert m.closing is True
+    assert m.course == "to you"
+    assert m.enter == pytest.approx(33.6 / 419 * 3600, rel=0.03)
     assert m.distance == pytest.approx(43.6, abs=1)
 
 
 def test_motion_single_point_and_still():
     """One point: the source's heading decides; a scatter around one
-    place has no heading."""
+    place has neither speed nor heading."""
     m = motion.motion(50.0, 30.0, [(T0, 50.0, 29.0, 270.0)])
-    assert m.speed is None and m.closing is False
+    assert m.speed is None and m.course == "away"
     rows = [(T0, 50.0, 29.0, None), (T0 + 600, 50.0, 29.001, None)]
     m = motion.motion(50.0, 30.0, rows)
-    assert m.heading is None and m.closing is None
+    assert m.speed is None and m.heading is None and m.course is None
+
+
+def test_course():
+    """A target 50 km north of home: flying S reaches it, and so does a
+    heading that still passes within REACH_KM; E is past it, N away."""
+    assert motion.course(0, 50, 180) == "to you"
+    assert motion.course(0, 50, 190) == "to you"   # passes ~8.7 km off
+    assert motion.course(0, 50, 200) == "passing"  # ~17 km off
+    assert motion.course(0, 50, 100) == "passing"
+    assert motion.course(0, 50, 10) == "away"
+    assert motion.course(0, 5, 0) == "to you"  # inside, flying out
+    assert motion.course(0, 50, None) is None
+
+
+def test_reach():
+    """Where along its heading a target enters and leaves the circle."""
+    assert motion.reach(0, 50, 180) == pytest.approx((40, 60))
+    assert motion.reach(0, 5, 0) == pytest.approx((0, 5))
+    assert motion.reach(0, 50, 0) is None   # flying away
+    assert motion.reach(0, 50, 90) is None  # misses
+
+
+def test_arrival():
+    """A drone 50 km north flying S, heading only: typical speed; the
+    time left shrinks with the age of the news and ends when it's past
+    or too old to guess."""
+    m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "drone")
+    assert m.speed is None and m.course == "to you"
+    assert m.enter == pytest.approx(40 / 185 * 3600, rel=0.01)  # ~13 min
+    assert motion.arrival(m, 60) == pytest.approx(m.enter - 60)
+    assert motion.arrival(m, motion.GUESS_S + 1) is None
+    m = motion.motion(50.0, 30.0, [(T0, 50.4497, 30.0, 180.0)], "unknown")
+    assert m.course == "to you" and m.enter is None  # no speed to guess
+    near = motion.Motion(0, 5, 185, 180, "to you", 0, 300)
+    assert motion.arrival(near, 60) == 0           # there already
+    assert motion.arrival(near, 300) is None       # gone past by now
+
+
+def seen(tid, eta, age=60):
+    """A Seen target with only what the bell and colours look at."""
+    m = motion.Motion(0, 50, 185, 180, "to you", None, None)
+    return view.Seen(tid, m, "drone", age, 50.0, 30.0, eta)
+
+
+def test_row_style():
+    """One style per row, the first rule that fits."""
+    assert view.row_style(seen(1, view.RED_S)) == "bold red"
+    assert view.row_style(seen(1, view.RED_S + 1)) == "bold"
+    assert view.row_style(seen(1, 600, age=view.STALE_S + 1)) == "bold"
+    assert view.row_style(seen(1, None)) is None
+    assert view.row_style(seen(1, None, age=view.STALE_S + 1)) == "dim"
+
+
+def test_bell():
+    """A beep as a target first comes within BELL_S; once per target;
+    none within QUIET_S of the last, and a target that came close in
+    that pause stays silent after it."""
+    bell = view.Bell()
+    assert not bell.due([seen(1, view.BELL_S + 1)], T0)
+    assert bell.due([seen(1, view.BELL_S)], T0)
+    assert not bell.due([seen(1, 60)], T0 + 5)          # once a target
+    assert not bell.due([seen(2, 60)], T0 + 60)         # in the pause
+    assert not bell.due([seen(2, 30)], T0 + view.QUIET_S)
+    assert bell.due([seen(3, 60)], T0 + view.QUIET_S)
 
 
 def test_nearest(conn):
@@ -555,7 +620,7 @@ def test_nearest(conn):
     m, _ = nearest.find(48.0, 35.3)
     assert nearest.district(m) == "Beta region"
     assert nearest.find(44.0, 25.0) is None  # nothing within 2 degrees
-    text = view.position(nearest, 48.0, 35.3).plain
+    text = view.position(nearest, 48.0, 35.3)
     assert text == "22 km E of Mykolaivka, Beta region"
 
 
@@ -567,7 +632,8 @@ def test_screen(conn):
            T0)
     home = search.search(conn, "mykolaivka", ["oak"])[0][0]
     status = {"s": watch.Status("example.org", ok_at=T0)}
-    text = text_of(view.Screen(conn, home).draw(status, T0 + 60, 8))
+    screen = view.Screen(conn, home)
+    text = text_of(screen.draw(status, T0 + 60, 8, screen.targets(T0 + 60)))
     assert "example.org ok 1m ago" in text
     assert text.index("14 km") < text.index("36 km")
     assert "72 km" not in text and "1 more within 300 km" in text

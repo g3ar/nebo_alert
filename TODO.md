@@ -23,3 +23,7 @@ and remove it from here.
       a source error, a rejected point) — preferred, silent outside
       attacks; a snapshot of the nearest targets once a minute; nothing
       until there are alerts. Decide after the interactive mode works.
+      The beep needs a way out there too (the terminal bell is gone).
+- [ ] Ballistic signal: beep on any ballistic report for the home
+      region or community, without waiting for a track (there is none
+      to see).

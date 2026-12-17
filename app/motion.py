@@ -1,14 +1,19 @@
-"""How a target moves: speed, heading, closing in or not.
+"""How a target moves: speed, heading, and where that takes it.
 
 The motion vector is a least-squares line through the target's points
 of the last minutes (SPEC.md, "Processing"), not the step between its
 last two points: positions are rough, and one bad point would swing a
 two-point vector anywhere. With a single point there is nothing to
-measure; then the heading a source gave, if any, still says whether
-the target is coming closer.
+measure; then the heading a source gave, if any, still says where the
+target is going, at the typical speed of its type.
 
-Positions are projected to km around the home point (geo.to_km), so
-the maths is plain lines on a flat map.
+Where that takes it: the line is extended straight ahead. A target
+"reaches" home when the line enters the circle of REACH_KM around it
+(positions are rough to about that much); the course is "to you" then,
+"away" when it flies off, "passing" otherwise. The times it enters and
+leaves the circle count from its latest point, so whatever the sources
+lag behind is already spent from them; arrival() turns them into the
+time left now.
 
 Copyright (C) 2026 nebo_alert authors (see AUTHORS.md)
 
@@ -34,18 +39,34 @@ from app import geo
 WINDOW_S = 10 * 60  # the regression uses the points of the last 10 min
 MIN_SPAN_S = 30     # points closer in time than this measure nothing
 # Below this speed the "motion" is the scatter of rough positions of a
-# target that the sources keep placing at one settlement: no heading.
+# target that the sources keep placing at one settlement: neither speed
+# nor heading.
 STILL_KMH = 20
+REACH_KM = 10  # the line passing this close to home reaches it
+# The speed assumed when only a source's heading is known, km/h, by
+# type. Types not listed (ballistic, unknown) get no arrival time.
+TYPICAL_KMH = {"drone": 185, "piston_drone": 185, "jet_drone": 500,
+               "cruise": 800, "bomb": 400}
+# A straight line says little after this long without news: no arrival
+# time from a latest point older than this.
+GUESS_S = 10 * 60
 
 
 @dataclass
-class Motion:
+class Motion:  # pylint: disable=too-many-instance-attributes
+    # One plain record of what the points tell; splitting it would only
+    # scatter fields that are always read together.
     """A target's motion as far as its points tell."""
     east: float                 # its latest position, km from home
     north: float
     speed: Optional[float]      # km/h, measured; None if unknown
     heading: Optional[float]    # degrees from north; None if unknown
-    closing: Optional[bool]     # coming closer to home; None if unknown
+    course: Optional[str]       # "to you", "passing", "away"; None if
+                                # the heading is unknown
+    enter: Optional[float]      # s after its latest point when it comes
+    leave: Optional[float]      # within REACH_KM of home and leaves
+                                # again; None if it doesn't or the
+                                # speed is unknown
 
     @property
     def distance(self):
@@ -60,31 +81,75 @@ def slope(ts, vs):
     return sum((t - mt) * (v - mv) for t, v in zip(ts, vs)) / var
 
 
-def motion(home_lat, home_lon, rows):
+def reach(east, north, heading):
+    """Where, km along the heading, a target east, north km from home
+    enters the circle of REACH_KM around home and leaves it: (enter,
+    leave), enter 0 if it is inside already; None if the line misses
+    the circle or the circle is behind."""
+    along = east * math.sin(math.radians(heading)) + \
+        north * math.cos(math.radians(heading))  # < 0: flying closer
+    miss2 = east ** 2 + north ** 2 - along ** 2  # closest pass, squared
+    if miss2 > REACH_KM ** 2:
+        return None
+    half = math.sqrt(REACH_KM ** 2 - miss2)
+    if -along + half <= 0:
+        return None
+    return max(-along - half, 0), -along + half
+
+
+def course(east, north, heading):
+    """What a heading means for home: "to you", "passing", "away", or
+    None when the heading is unknown."""
+    if heading is None:
+        return None
+    if reach(east, north, heading):
+        return "to you"
+    along = east * math.sin(math.radians(heading)) + \
+        north * math.cos(math.radians(heading))
+    return "away" if along > 0 else "passing"
+
+
+def measure(home_lat, home_lon, recent):
+    """(speed km/h, heading) from the recent rows; either may be None."""
+    ts = [r[0] for r in recent]
+    if ts[-1] - ts[0] < MIN_SPAN_S:
+        # Nothing to measure: the latest heading a source gave.
+        return None, next((r[3] for r in reversed(recent)
+                           if r[3] is not None), None)
+    xy = [geo.to_km(home_lat, home_lon, r[1], r[2]) for r in recent]
+    ve = slope(ts, [p[0] for p in xy])  # km/s
+    vn = slope(ts, [p[1] for p in xy])
+    speed = math.hypot(ve, vn) * 3600
+    if speed < STILL_KMH:
+        return None, None  # "~0 km/h" would claim a measurement
+    return speed, geo.bearing(ve, vn)
+
+
+def motion(home_lat, home_lon, rows, type_=None):
     """The Motion of a target from its points.
 
     rows: [(observed_at, lat, lon, heading, ...)] in time order, as
-    db.target_points gives them.
+    db.target_points gives them; type_ picks the typical speed when
+    there is a heading but nothing to measure the speed from.
     """
     last = rows[-1]
-    recent = [r for r in rows if r[0] >= last[0] - WINDOW_S]
     east, north = geo.to_km(home_lat, home_lon, last[1], last[2])
-    speed = heading = None
-    ts = [r[0] for r in recent]
-    if ts[-1] - ts[0] >= MIN_SPAN_S:
-        xy = [geo.to_km(home_lat, home_lon, r[1], r[2]) for r in recent]
-        ve = slope(ts, [p[0] for p in xy])  # km/s
-        vn = slope(ts, [p[1] for p in xy])
-        speed = math.hypot(ve, vn) * 3600
-        if speed >= STILL_KMH:
-            heading = geo.bearing(ve, vn)
-    else:
-        # Nothing to measure: the latest heading a source gave.
-        heading = next((r[3] for r in reversed(recent)
-                        if r[3] is not None), None)
-    closing = None
-    if heading is not None:
-        h = math.radians(heading)
-        # Moving against the home -> target vector means closing in.
-        closing = east * math.sin(h) + north * math.cos(h) < 0
-    return Motion(east, north, speed, heading, closing)
+    speed, heading = measure(home_lat, home_lon,
+                             [r for r in rows if r[0] >= last[0] - WINDOW_S])
+    enter = leave = None
+    kmh = speed or TYPICAL_KMH.get(type_)
+    span = reach(east, north, heading) if heading is not None else None
+    if span and kmh:
+        enter, leave = (km / kmh * 3600 for km in span)
+    return Motion(east, north, speed, heading,
+                  course(east, north, heading), enter, leave)
+
+
+def arrival(m, age):
+    """Seconds left now until Motion m, whose latest point is age s
+    old, comes within REACH_KM of home: 0 if it is there already; None
+    if it doesn't come, has gone past by now, or the news is too old
+    to guess from."""
+    if m.enter is None or age > GUESS_S or age >= m.leave:
+        return None
+    return max(m.enter - age, 0)

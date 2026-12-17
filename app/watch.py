@@ -121,11 +121,18 @@ def run(db_path, home):
 
 
 def show(conn, home, statuses):
-    """Redraw the screen every REDRAW_S, forever."""
-    screen = view.Screen(conn, home)
+    """Redraw the screen every REDRAW_S, forever, beeping when the
+    Bell says so. A restart forgets who has beeped: a target already
+    close beeps again, which is what someone who has just started
+    watching needs to hear."""
+    screen, bell = view.Screen(conn, home), view.Bell()
 
     def frame():
-        return screen.draw(statuses, int(time.time()), console.height)
+        now = int(time.time())
+        found = screen.targets(now)
+        if bell.due(found, now):
+            console.bell()  # the terminal's own beep: "\a"
+        return screen.draw(statuses, now, console.height, found)
     with Live(frame(), console=console, auto_refresh=False) as live:
         while True:
             time.sleep(REDRAW_S)

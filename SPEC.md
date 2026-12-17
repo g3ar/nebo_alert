@@ -83,11 +83,12 @@ Not used:
    matching").
 3. Motion vector: regression over the points of the last N minutes, not
    over the last two points.
-4. Pass distance from home and time to arrival.
-5. Trigger: the target is approaching and will pass within ±20 km, or is
-   already within 20 km, or a ballistic signal for the city.
-6. Thresholds preferably in time ("less than N min to you") rather than
-   in km; N differs for jets and cruise missiles.
+4. Time to arrival: the line extended ahead; the target reaches home
+   when it comes within 10 km (see "Live screen", "Beep").
+5. Trigger: less than 3 min to arrival; a ballistic signal for the
+   city is still to come (TODO.md).
+6. Thresholds in time ("less than N min to you"), not in km: the speed
+   of each type is already in the time.
 
 ## Output
 
@@ -198,8 +199,8 @@ CREATE TABLE points (
   analyse a threat afterwards. Rebuilding the gazetteer (`rm` + `init`)
   loses at most that day.
 - After a restart the writer reads back the targets of the last 30 min,
-  so points keep going to the same targets. Alert state will live in
-  memory and be restored the same way, without alerting again.
+  so points keep going to the same targets. Beep state is not kept
+  (see "Beep").
 
 ## Live screen
 
@@ -210,9 +211,25 @@ database every 5 s:
   last error), points stored this run, rejections by reason;
 - a table of the targets within 300 km seen in the last 30 min, nearest
   first, as many as fit the window, the rest as "… N more": distance,
-  direction from home, type, heading, speed, closing or receding, age
-  of the latest point, and position; a target unseen for 3 min is
-  dimmed;
+  type, course, eta, speed, age of the latest point, and position;
+- reaching home: the target's line, extended straight ahead, comes
+  within 10 km of home (positions are rough to about that much);
+- course: where the target flies and what that means for home, in one
+  cell — "SW, to you" when it reaches home, "N, away" when it flies off,
+  "E, passing" otherwise, "?" while unknown. Where the target is now is
+  the position's job, so there is no separate "direction from home";
+- eta: the time left until it comes within those 10 km, "now" when it
+  is there, "-" when it won't. It counts from the target's latest point
+  minus that point's age, so the sources' lag is already spent from
+  it. The speed is the measured one, or with a heading alone the
+  typical one of the type (drones 185 km/h, jet drones 500, cruise
+  missiles 800, guided bombs 400; ballistic and unknown types get no
+  eta). No eta from a point older than 10 min, nor once the target has
+  gone past by the line;
+- colour marks whole rows only, by one rule, the first that fits: red
+  when the target reaches home within 5 min; bright when it reaches it
+  later, old news or not; dimmed when unseen for 3 min; plain
+  otherwise. No single cell is coloured;
 - position: the nearest settlement from the gazetteer (hamlets left
   out: their names say little) with its district, or its region where
   there is none — "Тарасівка, Баштанський район" when the target is
@@ -221,11 +238,22 @@ database every 5 s:
   every target on every redraw costs next to nothing;
 - motion: a least-squares line through the target's points of the last
   10 min, in km on a flat map around home; under 20 km/h it is the
-  scatter of a target placed at one settlement, so no heading. A single
-  point has no speed; the heading a source gave still says whether it
-  is closing.
+  scatter of a target placed at one settlement, so neither speed nor
+  heading. A single point has no speed; the heading a source gave
+  still gives its course.
 
 Without a terminal `watch` only collects (output: see TODO.md).
+
+## Beep
+
+- The terminal beeps (its bell, `\a`) when a target's eta first drops
+  to 3 min: once per target.
+- At most one beep per 5 min. A target that comes within 3 min during
+  that pause doesn't beep, not then and not later: its row is red, and
+  a late beep would blur what a beep means.
+- Who has beeped is kept in memory only. After a restart a target
+  already within 3 min beeps again: whoever just started watching
+  needs to hear it.
 
 ## Implementation
 
@@ -266,8 +294,8 @@ Without a terminal `watch` only collects (output: see TODO.md).
   | `sources/neptun.py` | `Neptun`: NEPTUN `/api/v1/threats` |
   | `sources/mapa.py` | `Mapa`: mapa.ua `/api/v1/current` |
   | `tracker.py` | checking points, matching them to our targets |
-  | `motion.py` | speed, heading, closing: regression over points |
-  | `view.py` | the live screen of `watch` |
+  | `motion.py` | speed, heading, course, arrival: regression over points |
+  | `view.py` | the live screen of `watch`, when to beep |
   | `watch.py` | threads: pollers, the writer, the screen |
 
   New stages (tracking, alerts) get their own modules when they are

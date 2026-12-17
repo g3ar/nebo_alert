@@ -73,11 +73,6 @@ def refine(old, new):
     return new if RANK.get(new, 2) > RANK.get(old, 2) else old
 
 
-def angle(a, b):
-    """The difference of two headings, 0-180 degrees."""
-    return abs((a - b + 180) % 360 - 180)
-
-
 @dataclass
 class Target:
     """What the tracker keeps in memory about one of our targets."""
@@ -144,7 +139,7 @@ class Tracker:
                     or not compatible(t.type, p.type):
                 continue
             if heading is not None and p.heading is not None \
-                    and angle(heading, p.heading) >= MATCH_DEG:
+                    and geo.angle(heading, p.heading) >= MATCH_DEG:
                 continue
             km = geo.haversine_km(lat, lon, p.lat, p.lon)
             if km <= best_km:

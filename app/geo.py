@@ -56,6 +56,11 @@ def bearing(east, north):
     return math.degrees(math.atan2(east, north)) % 360
 
 
+def angle(a, b):
+    """The difference of two headings, 0-180 degrees."""
+    return abs((a - b + 180) % 360 - 180)
+
+
 def compass(deg):
     """The 8-point compass name of a direction in degrees."""
     return COMPASS[round(deg / 45) % 8]
